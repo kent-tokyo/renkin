@@ -86,6 +86,37 @@ per-route `status`/`stock_validation`/`steps`/`findings`, and a
 route-level `summary`) — pipe it to `jq`/`python -m json.tool`/whatever
 you already use for the RENKIN-native report shape.
 
+## Step 3: the same audit from Python
+
+`aizynthcli`'s own batch output is gzip-compressed by convention
+(`--output output.json.gz`). `renkin.audit_route_file` takes that file as
+written — it gunzips based on the leading bytes, not the extension — and
+returns the typed report:
+
+```python
+import renkin
+
+report = renkin.audit_route_file(
+    "output.json.gz",
+    format="aizynthfinder",             # or omit it: auto-detection sees the same
+    stock_path="data/building_blocks.smi",
+)
+
+print(report.summary.passed, report.summary.fail, report.summary.partial)
+for index, route in enumerate(report.routes, start=1):
+    print(index, route.status, [finding.code for finding in route.findings])
+```
+
+Same pipeline, same verdicts as the commands above: the on-disk encoding
+never reaches the report, so a gzipped file and a decompressed copy of it
+audit identically, `audit_manifest.input_sha256` included. If you already
+hold the route JSON as a string — straight out of an in-process
+AiZynthFinder run rather than off disk — pass it to
+`renkin.audit_route_report(content, format="aizynthfinder")` instead; it
+takes `audit_route`'s exact arguments and returns the same typed report.
+See the [Python API reference](../api/python.md#audit-an-existing-route)
+for the full signature and limits.
+
 ## What `--format auto` does here
 
 Both commands above pass `--format aizynthfinder` explicitly. Omit it and

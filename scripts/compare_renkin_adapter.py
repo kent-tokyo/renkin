@@ -303,6 +303,13 @@ def run_one_target(
     if config.ring_context_policy and config.ring_context_policy != "disabled":
         argv += ["--ring-context-policy", config.ring_context_policy]
         argv += ["--ring-context-sidecar", config.ring_context_sidecar]
+    elif config.templates_path:
+        # Issue #72: the CLI now defaults the ring-context guard to
+        # `conservative` whenever the loaded --templates content is the
+        # corpus the built-in sidecar was generated from. A Disabled arm has
+        # to say so explicitly, or re-running an archived ablation would
+        # silently measure a guarded run instead.
+        argv += ["--ring-context-policy", "disabled"]
     if config.spectator_bond_policy and config.spectator_bond_policy != "off":
         # --search-diagnostics is required for the CLI to emit
         # search_diagnostics.spectator_bond_gated_out -- gated_out_* below

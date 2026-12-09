@@ -113,8 +113,29 @@ fn legacy_transcript_stdout_matches_golden_fixture_structurally() {
                 "coverage_timeout_secs",
                 "candidate_trace_limit",
                 "timeout_secs",
+                "beam_width",
+                "max_expansions",
+                "max_tree_size",
+                "max_branching",
+                "exclude_target_from_stock",
             ] {
                 assert!(find_properties.remove(key).is_some(), "missing {key}");
+            }
+            // Issue #296 item 2: the deterministic search budgets and the
+            // wall-clock budget are additive arguments on the planning
+            // tools, post-capture like the ones above.
+            let pareto_properties = g2["result"]["tools"][3]["inputSchema"]["properties"]
+                .as_object_mut()
+                .expect("find_pareto_routes properties must be an object");
+            for key in [
+                "timeout_secs",
+                "beam_width",
+                "max_expansions",
+                "max_tree_size",
+                "max_branching",
+                "exclude_target_from_stock",
+            ] {
+                assert!(pareto_properties.remove(key).is_some(), "missing {key}");
             }
             let plan_properties = g2["result"]["tools"][4]["inputSchema"]["properties"]
                 .as_object_mut()
@@ -125,6 +146,12 @@ fn legacy_transcript_stdout_matches_golden_fixture_structurally() {
                 "max_route_cost",
                 "require_reaction_families",
                 "avoid_reaction_families",
+                "timeout_secs",
+                "beam_width",
+                "max_expansions",
+                "max_tree_size",
+                "max_branching",
+                "exclude_target_from_stock",
             ] {
                 assert!(plan_properties.remove(key).is_some(), "missing {key}");
             }

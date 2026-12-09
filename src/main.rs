@@ -325,12 +325,10 @@ fn report_hash_atom_unsupported(rules: &[chem_env::RetroRule]) {
 /// Issue #72: extracted templates carry no ring-membership information, so
 /// applying them without the ring-context guard can silently accept a
 /// ring-breaking disconnection whose precursors drop part of the target.
-/// The guard (`--ring-context-policy`) is opt-in and stays `disabled` by
-/// default, because enabling it requires a `--ring-context-sidecar`
-/// validated against the exact loaded template file — a default flip would
-/// break every `--templates` invocation that has no sidecar. Until that
-/// policy question is settled, a run that loads extracted templates with no
-/// policy at least says so, instead of being silently unguarded.
+/// The shipped corpus now gets `conservative` by default from the built-in
+/// sidecar, but a template file that sidecar was not generated from has no
+/// metadata to validate against, so it stays unguarded — and says so here
+/// instead of being silently unguarded.
 ///
 /// Diagnostic only: prints to stderr and changes no search behavior.
 fn report_unguarded_extracted_templates(rules: &[chem_env::RetroRule], policy_absent: bool) {
@@ -347,7 +345,9 @@ fn report_unguarded_extracted_templates(rules: &[chem_env::RetroRule], policy_ab
     eprintln!(
         "  warning: {extracted} extracted templates will be applied with the ring-context \
          guard disabled (Issue #72): ring-breaking disconnections are not detected. \
-         Pass --ring-context-policy conservative --ring-context-sidecar <path> to enable it."
+         No built-in sidecar covers this template file; generate one with \
+         scripts/generate_ring_context_metadata.py and pass \
+         --ring-context-policy conservative --ring-context-sidecar <path>."
     );
 }
 
@@ -1361,7 +1361,6 @@ fn run_search_cli(args: &[String]) -> Result<()> {
         }
         eprintln!("Loaded {} templates from {path}", extra.len());
         report_hash_atom_unsupported(&extra);
-        report_unguarded_extracted_templates(&extra, ring_context_policy_arg.is_none());
         rules.extend(extra);
     }
 
@@ -1557,13 +1556,54 @@ fn run_search_cli(args: &[String]) -> Result<()> {
             std::process::exit(1);
         }
     };
+    // Issue #72: with no `--ring-context-policy`, extracted templates used
+    // to be applied with no ring-topology guard at all. They now default to
+    // `conservative` whenever the loaded `--templates` content is the
+    // corpus the built-in sidecar was generated from; a user's own template
+    // file has no shipped metadata, so it stays unguarded and says so.
+    // `--ring-context-policy disabled` remains the explicit opt-out, which
+    // reproduction runs of the `Disabled` ablation arm must pass.
+    //
+    // Coverage tiers are deliberately excluded: `coverage_mode` rejects an
+    // active policy outright (Stage 2 would need its own sidecar against
+    // the coverage template set), and the early flag check above keys off
+    // the flag, so defaulting it on here would turn a working coverage run
+    // into a hard error.
+    let coverage_tier_in_play =
+        coverage_templates_path.is_some() || !recovery_coverage_tier_paths.is_empty();
     let ring_context_config = match ring_context_safety_policy {
-        None => ring_context::RingContextConfig::Disabled,
+        None if ring_context_policy_arg.is_some() || coverage_tier_in_play => {
+            ring_context::RingContextConfig::Disabled
+        }
+        None => match templates_path.as_deref() {
+            None => ring_context::RingContextConfig::Disabled,
+            Some(templates_path) => {
+                let templates_content = read_bounded_text_file(templates_path, "--templates")
+                    .unwrap_or_else(|e| {
+                        eprintln!("error: could not read --templates file {templates_path}: {e}");
+                        std::process::exit(1);
+                    });
+                match ring_context::RingContextGuard::load_builtin(&templates_content) {
+                    Ok(Some(guard)) => {
+                        eprintln!(
+                            "  ring-context guard: conservative (default), from the built-in \
+                             sidecar for this template corpus -- pass \
+                             --ring-context-policy disabled to turn it off"
+                        );
+                        ring_context::RingContextConfig::Guarded {
+                            guard: std::sync::Arc::new(guard),
+                            policy: ring_context::ExtractedTemplateSafetyPolicy::CONSERVATIVE,
+                        }
+                    }
+                    Ok(None) => ring_context::RingContextConfig::Disabled,
+                    Err(e) => {
+                        eprintln!("error: failed to load the built-in ring-context sidecar: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        },
         Some(policy) => {
-            let Some(sidecar_path) = ring_context_sidecar_path.as_deref() else {
-                eprintln!("error: --ring-context-policy requires --ring-context-sidecar <path>");
-                std::process::exit(1);
-            };
             let Some(templates_path) = templates_path.as_deref() else {
                 eprintln!(
                     "error: --ring-context-policy requires --templates <path> (the sidecar is validated against the loaded template file's exact content)"
@@ -1575,7 +1615,28 @@ fn run_search_cli(args: &[String]) -> Result<()> {
                     eprintln!("error: could not read --templates file {templates_path}: {e}");
                     std::process::exit(1);
                 });
-            match ring_context::RingContextGuard::load(sidecar_path, &templates_content) {
+            // An explicit policy with no `--ring-context-sidecar` is served
+            // by the built-in one when it matches, so asking for a stricter
+            // policy than the default no longer requires a file path. A
+            // non-shipped template file still does: there is no metadata to
+            // fall back to, and failing closed is the whole contract here.
+            let loaded = match ring_context_sidecar_path.as_deref() {
+                Some(sidecar_path) => {
+                    ring_context::RingContextGuard::load(sidecar_path, &templates_content)
+                }
+                None => match ring_context::RingContextGuard::load_builtin(&templates_content) {
+                    Ok(Some(guard)) => Ok(guard),
+                    Ok(None) => {
+                        eprintln!(
+                            "error: --ring-context-policy requires --ring-context-sidecar <path> \
+                             for a template file the built-in sidecar was not generated from"
+                        );
+                        std::process::exit(1);
+                    }
+                    Err(e) => Err(e),
+                },
+            };
+            match loaded {
                 Ok(g) => ring_context::RingContextConfig::Guarded {
                     guard: std::sync::Arc::new(g),
                     policy,
@@ -1587,6 +1648,15 @@ fn run_search_cli(args: &[String]) -> Result<()> {
             }
         }
     };
+
+    // Reported here rather than at template-load time so it reflects the
+    // guard that was actually resolved, including the built-in default.
+    if matches!(
+        ring_context_config,
+        ring_context::RingContextConfig::Disabled
+    ) {
+        report_unguarded_extracted_templates(&rules, ring_context_policy_arg.is_none());
+    }
 
     let spectator_bond_policy = match spectator_bond_policy_arg.as_deref() {
         None | Some("off") => renkin::spectator_bond::SpectatorBondPolicy::Off,

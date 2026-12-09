@@ -308,7 +308,13 @@ discrepancy, which it didn't).
 
 ## Conclusion
 
-- `Disabled` ≡ current `master` (unaffected; this policy is the default).
+- `Disabled` ≡ the `master` of this measurement (unaffected; this policy was
+  the default at the time). **Update (Issue #72, after v1.0.15):** the CLI
+  now defaults to `Conservative` whenever the loaded `--templates` content is
+  the corpus the built-in sidecar was generated from; `--ring-context-policy
+  disabled` is the explicit opt-out and is what reproducing this `Disabled`
+  arm requires. The numbers below are unchanged and still describe the arms
+  as run.
 - `AuditOnly` returns byte-identical output to `Disabled` on all 100
   targets. The guard's diagnose-without-filter invariant holds with no
   exceptions.

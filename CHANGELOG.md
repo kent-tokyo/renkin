@@ -10,6 +10,21 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `renkin.validate_templates(path)` and a documented end-to-end path for
+  bringing your own rules and your own single-step model (Issue #296 item 5).
+  `renkin doctor templates` has validated a rule-set file since Issue #100,
+  but the checks lived in the CLI binary, so the Python and library surfaces
+  could load a template file with no way to find out first whether its lines
+  would load, what provenance it records, or how many of its rules are
+  concretely applicable -- a training or extraction pipeline had to shell out
+  to the CLI or guess. The report moved to `renkin::template_doctor` and is
+  now reachable from Python; the CLI's output and exit codes are unchanged,
+  and a test asserts the binding and `renkin doctor templates --output json`
+  return the same JSON. The new
+  [Bring Your Own Rules and Model](docs/guides/custom-rules-and-models.md)
+  guide documents extraction, validation and planning as one path, alongside
+  the Python single-step model.
+
 - A single-step retrosynthesis model can now be supplied from Python:
   `renkin.find_routes(..., retro_generator=callable)` (Issue #296, item 5).
   Until now the only way to plug in a model was a Rust build or a pre-computed

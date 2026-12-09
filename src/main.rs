@@ -1901,6 +1901,12 @@ fn run_search_cli(args: &[String]) -> Result<()> {
         max_branching,
         max_tree_size,
         priority_templates: priority_templates.clone().map(std::sync::Arc::new),
+        // Issue #296: the route policy goes into the search, so a rejected
+        // complete route is replaced by continued search instead of
+        // shrinking the result set. `apply_constraints` below stays as a
+        // backstop (it removes nothing for standard-mode runs) and still
+        // applies the ordering-only `prefer_reaction_families` clause.
+        route_constraints: constraints.to_route_constraints(),
         ..Default::default()
     };
     // Built after all input loading so the budget covers the search itself,
@@ -3107,51 +3113,33 @@ struct ConstraintSpec {
     objectives: Option<String>,
 }
 
+impl ConstraintSpec {
+    /// The eligibility clauses of this spec, in the library's own
+    /// representation, so the search enforces them during the run instead of
+    /// the CLI filtering the finished result set (issue #296). Element
+    /// clauses are not included here: they are already merged into the
+    /// config's `forbidden_elements`/`required_element_present` masks, which
+    /// the search folds into the same gate.
+    /// `prefer_reaction_families` is ordering-only and stays in
+    /// `apply_constraints`.
+    fn to_route_constraints(&self) -> renkin::constraints::RouteConstraints {
+        renkin::constraints::RouteConstraints {
+            max_steps: self.max_steps,
+            max_route_cost: self.max_route_cost,
+            min_confidence: self.min_confidence,
+            min_success_probability: self.min_success_probability,
+            avoid_building_blocks: self.avoid_building_blocks.clone().unwrap_or_default(),
+            require_building_blocks: self.require_building_blocks.clone().unwrap_or_default(),
+            require_reaction_families: self.require_reaction_families.clone().unwrap_or_default(),
+            avoid_reaction_families: self.avoid_reaction_families.clone().unwrap_or_default(),
+            forbidden_elements: 0,
+            required_elements: 0,
+        }
+    }
+}
+
 fn apply_constraints(routes: &mut Vec<search::Route>, c: &ConstraintSpec) {
-    if let Some(n) = c.max_steps {
-        routes.retain(|r| r.steps.len() <= n);
-    }
-    if let Some(ref blocked) = c.avoid_building_blocks {
-        routes.retain(|r| {
-            !r.building_blocks
-                .iter()
-                .any(|bb| blocked.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(ref required) = c.require_building_blocks {
-        routes.retain(|r| {
-            r.building_blocks
-                .iter()
-                .any(|bb| required.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(max_cost) = c.max_route_cost {
-        routes.retain(|r| r.route_cost <= max_cost);
-    }
-    if let Some(ref fams) = c.require_reaction_families {
-        routes.retain(|r| {
-            r.steps.iter().any(|s| {
-                s.reaction_family
-                    .as_deref()
-                    .is_some_and(|f| fams.iter().any(|required| required == f))
-            })
-        });
-    }
-    if let Some(ref fams) = c.avoid_reaction_families {
-        routes.retain(|r| {
-            !r.steps.iter().any(|s| {
-                s.reaction_family
-                    .as_deref()
-                    .is_some_and(|f| fams.iter().any(|avoided| avoided == f))
-            })
-        });
-    }
-    if let Some(v) = c.min_confidence {
-        routes.retain(|r| r.confidence >= v);
-    }
-    if let Some(v) = c.min_success_probability {
-        routes.retain(|r| r.success_probability >= v);
-    }
+    c.to_route_constraints().retain(routes);
     if let Some(ref fams) = c.prefer_reaction_families {
         routes.sort_by_key(|r| {
             let has = r.steps.iter().any(|s| {

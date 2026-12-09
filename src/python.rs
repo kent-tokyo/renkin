@@ -87,6 +87,16 @@ pub fn capabilities_py() -> PyResult<String> {
     .map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
+/// Split a comma-separated keyword argument into trimmed, non-empty items.
+fn comma_separated(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Find retrosynthetic routes for a target molecule.
 ///
 /// Args:
@@ -598,6 +608,23 @@ pub fn find_routes_py(
         max_branching,
         max_tree_size,
         priority_templates: priority_set.clone().map(std::sync::Arc::new),
+        // Issue #296: route eligibility is enforced by the search at its
+        // acceptance boundary, so a rejected complete route is replaced by
+        // continued search rather than reducing the returned set. The
+        // post-search `retain` below is a backstop that removes nothing for
+        // routes this config produced.
+        route_constraints: crate::constraints::RouteConstraints {
+            max_steps,
+            max_route_cost,
+            min_confidence,
+            min_success_probability,
+            avoid_building_blocks: comma_separated(avoid_building_blocks),
+            require_building_blocks: comma_separated(require_building_blocks),
+            require_reaction_families: comma_separated(require_reaction_families),
+            avoid_reaction_families: comma_separated(avoid_reaction_families),
+            forbidden_elements: 0,
+            required_elements: 0,
+        },
         ..Default::default()
     };
     let mut standard_termination: Option<crate::search::SearchTermination> = None;
@@ -662,74 +689,22 @@ pub fn find_routes_py(
         (result.routes, result.stats, None)
     };
 
-    let avoided_building_blocks: Vec<&str> = avoid_building_blocks
-        .split(',')
-        .map(str::trim)
-        .filter(|bb| !bb.is_empty())
-        .collect();
-    if !avoided_building_blocks.is_empty() {
-        routes.retain(|route| {
-            !route.building_blocks.iter().any(|bb| {
-                avoided_building_blocks
-                    .iter()
-                    .any(|candidate| candidate == bb)
-            })
-        });
+    // Backstop for the clauses the search already enforced (issue #296):
+    // identical semantics, one implementation, and a no-op here for every
+    // route this run produced.
+    crate::constraints::RouteConstraints {
+        max_steps,
+        max_route_cost,
+        min_confidence,
+        min_success_probability,
+        avoid_building_blocks: comma_separated(avoid_building_blocks),
+        require_building_blocks: comma_separated(require_building_blocks),
+        require_reaction_families: comma_separated(require_reaction_families),
+        avoid_reaction_families: comma_separated(avoid_reaction_families),
+        forbidden_elements: 0,
+        required_elements: 0,
     }
-    let required_building_blocks: Vec<&str> = require_building_blocks
-        .split(',')
-        .map(str::trim)
-        .filter(|bb| !bb.is_empty())
-        .collect();
-    if !required_building_blocks.is_empty() {
-        routes.retain(|route| {
-            route.building_blocks.iter().any(|bb| {
-                required_building_blocks
-                    .iter()
-                    .any(|candidate| candidate == bb)
-            })
-        });
-    }
-    if let Some(max_cost) = max_route_cost {
-        routes.retain(|route| route.route_cost <= max_cost);
-    }
-    if let Some(limit) = max_steps {
-        routes.retain(|route| route.steps.len() <= limit);
-    }
-    if let Some(minimum) = min_confidence {
-        routes.retain(|route| route.confidence >= minimum);
-    }
-    if let Some(minimum) = min_success_probability {
-        routes.retain(|route| route.success_probability >= minimum);
-    }
-    let required_families: Vec<&str> = require_reaction_families
-        .split(',')
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-        .collect();
-    if !required_families.is_empty() {
-        routes.retain(|route| {
-            route.steps.iter().any(|step| {
-                step.reaction_family
-                    .as_deref()
-                    .is_some_and(|family| required_families.contains(&family))
-            })
-        });
-    }
-    let avoided_families: Vec<&str> = avoid_reaction_families
-        .split(',')
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-        .collect();
-    if !avoided_families.is_empty() {
-        routes.retain(|route| {
-            !route.steps.iter().any(|step| {
-                step.reaction_family
-                    .as_deref()
-                    .is_some_and(|family| avoided_families.contains(&family))
-            })
-        });
-    }
+    .retain(&mut routes);
     let preferred_families: Vec<&str> = prefer_reaction_families
         .split(',')
         .map(str::trim)

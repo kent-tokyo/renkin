@@ -135,24 +135,48 @@ configuration, both builds instrumented:
 | product sets returned / distinct | 95,999 / 95,999 | 172,981 / 94,334 | — |
 
 Aggregate time and p95 are now at or below the v1.0.13 baseline, and the
-routes are unchanged. The remaining p50 gap is **upstream, in chematic**,
-and it is the other half of the same orientation change: chematic enumerates
-79% more VF2 matches and builds a full product `Molecule` for every one of
-them, 298,135 builds for 94,334 distinct product sets. RENKIN can no longer
-pay for the duplicates after the fact -- it recognizes and drops them -- but
-it cannot avoid chematic having built them, because products are constructed
-before `run_reactants` returns.
+routes are unchanged. The residual sits in the median, and binning the
+targets by their baseline time shows why: the fastest 20% are +38.9% and the
+middle 20% +16.0%, while the slowest 20% are **-14.8%**. RENKIN's savings
+scale with the number of duplicate product sets it skips, which is largest
+on the big targets, whereas the added costs below are paid everywhere.
 
-That cost falls hardest on mid-sized targets, which is exactly why the
-median moved while the total did not. Binned by baseline time, the fastest
-20% of targets are +38.9% and the middle 20% +16.0%, while the slowest 20%
-are **-14.8%**: RENKIN's savings scale with the number of duplicate product
-sets it skips, which is largest on the big targets, whereas chematic's extra
-product-building is paid everywhere.
+Over the middle 40% of targets by baseline time (+917 ms of wall clock in
+total), the timed stages split that gap into two causes of comparable size:
 
-Scaling `run_reactants` time by the distinct fraction (94,334 / 172,981)
-puts it at about 2.35 s, i.e. roughly 2 s of the 100-target run, which is
-the whole remaining p50 gap. Closing it means uniquifying, inside chematic,
-the matches that map one atom set to one product graph -- or exposing that
-as an option on `run_reactants`. Nothing in RENKIN's candidate path is left
-to recover.
+| | v1.0.13 | `main` | delta |
+|---|---:|---:|---:|
+| chematic `run_reactants` | 973 ms | 1,492 ms | **+519 ms** |
+| SA precompute | 837 ms | 1,288 ms | **+452 ms** |
+| RENKIN precursor post-processing | 3,594 ms | 3,265 ms | -330 ms |
+| candidate materialization | 132 ms | 111 ms | -21 ms |
+| band wall clock | 5,993 ms | 6,909 ms | +917 ms |
+
+1. **chematic product building, +519 ms.** This is the other half of the
+   same orientation change: chematic enumerates 79% more VF2 matches and
+   builds a full product `Molecule` for every one of them, 298,135 builds
+   for 94,334 distinct product sets. Products are constructed before
+   `run_reactants` returns, so RENKIN can recognize the duplicates (it does,
+   see above) but cannot avoid their construction. Scaling `run_reactants`
+   time by the distinct fraction (94,334 / 172,981) would recover roughly
+   all of it. Closing it means uniquifying, inside chematic, the matches
+   that map one atom set to one product graph -- or exposing that as an
+   option on `run_reactants`.
+
+2. **SA precompute, +452 ms, still above baseline after #302.** #302
+   removed the unused rotatable-bond and HBA SMARTS work from the ring
+   bundle; what remains is `num_stereocenters` inside
+   `sa_score_with_bundle`, which from chematic 1.2 runs a ported RDKit
+   stereocentre perception on every molecule. Its fragment table is private,
+   so RENKIN cannot substitute its own call the way #302 did for the ring
+   terms. Also upstream.
+
+The two account for +620 ms of the +917 ms. The remaining ~300 ms is outside
+the instrumented stages (molecule interning, heuristic evaluation, heap and
+path work, plus #294's route-output fields) and is not yet attributed; it is
+about 5% of the band, so it is worth measuring only after the two causes
+above are closed.
+
+Nothing in RENKIN's candidate-generation path is left to recover: both named
+causes are in chematic, and the second one was already confirmed
+independently while #302 was being built.

@@ -324,3 +324,68 @@ speed carried only as a qualified note naming its bracket and its conditioning.
 The warm-worker arms are built in parallel, not as a gate in front of it. The
 headline solve-rate numbers are still measured after PR #299 and the
 SA-precompute fix land.
+
+### The fixed 500 is not eligible for the re-run
+
+Checked 2026-12-09 against the in-repo frozen manifests and the 2026-09-16 r2
+artifacts.
+
+`docs/benchmark/phase55-independent-test-selection.md` already records that the
+first 50 results of freeze `phase55-test-candidate-20260912-003` were viewed
+before final candidate selection, and states that neither the remaining 450 nor
+a replacement 500 is automatically eligible. Reusing that cohort, or its
+unobserved remainder, for the four-tool re-run is therefore ruled out by the
+registration that governs it, not by a new judgement here.
+
+The three in-repo freezes (`-001`, `-002`, `-003`) hold the same 500 target IDs
+and differ only in manifest ordering, so picking among them changes nothing
+about eligibility.
+
+A new cohort has to be frozen. Measured exclusion arithmetic over the frozen
+source list (`data/comparison/sample_full_sorted.jsonl`, 4,903 rows):
+
+| Excluded identity set | Rows |
+|---|---:|
+| The three frozen 500-target candidate cohorts (same 500 IDs) | 500 |
+| `results_100`, `results_500` and the formal-200 paired tables | 700 |
+| The 2026-09-16 r2 cohort | 690 |
+| **Eligible rows remaining after all of the above** | **3,281** |
+
+The r2 cohort has zero overlap with the frozen 500 and 68 IDs in common with
+the historical paired tables. A fresh 500-target cohort is comfortably
+feasible.
+
+The r2 artifacts are not in the repository (`/artifacts/` is git-ignored), so
+the exclusion input for a new freeze lives on the machine that ran the
+2026-09 comparison.
+
+### Gate order before the new cohort is frozen
+
+The selection document fixes the order, and it is not the order the re-run
+would naturally take:
+
+1. register how the freeze-003 50-row exposure is handled;
+2. justify N with an outcome-blind power analysis
+   (`scripts/phase55_mcnemar_power.py`, which accepts only development-derived
+   discordance probabilities and refuses TEST rows);
+3. then create and freeze a new cohort excluding every exposed identity.
+
+Step 2 needs a VAL-derived estimate of the two discordant outcome
+probabilities for the current configurations, which means running the
+competitor arms on VAL. So the cohort cannot be frozen before the execution
+host exists; the freeze is not host-free preparation that can run ahead.
+
+### The scaffold overlap a competitor will raise first
+
+The r2 cohort's own provenance audit records it: 253 of its 569 unique
+scaffolds (44.5%) also appear in `data/uspto50k_raw_train_split.jsonl`, with a
+further overlap against the VAL split. The audit returned `eligible` with no
+blockers, and the overlap is a property of the USPTO-50K test split rather
+than of the cohort selection.
+
+It still has to be stated in the report body, because RENKIN's shipped
+templates are extracted from that same train split, and a reviewer can argue
+that scaffold overlap favours a template-based planner over a learned
+one-step model. The honest handling is to report the overlap fraction, and to
+report the solve rate on the non-overlapping scaffold subset as a secondary
+table, rather than to leave the objection to a reader.

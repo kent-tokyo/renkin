@@ -8,6 +8,24 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The MCP planning tools (`find_routes`, `find_pareto_routes`,
+  `plan_with_constraints`) now accept the search budgets the native CLI and
+  the Python binding have carried for several releases: `beam_width`,
+  `max_expansions`, `max_tree_size`, `max_branching`,
+  `exclude_target_from_stock` and a cooperative `timeout_secs`
+  (Issue #296, item 2). Previously an agent could bound an MCP search only by
+  `depth`. Parsing and enforcement live in one place, so every tool refuses
+  the same values with the same message; absent means unlimited and a zero is
+  refused rather than read as "stop before doing anything". When a budget ends
+  the search the response opens with `Search stopped by budget: <names>`, so a
+  truncated answer is distinguishable from a complete one. The deterministic
+  budgets are standard-search arguments and are refused, not ignored, under
+  `search_mode: coverage`. Advertised in both protocol eras' `tools/list`
+  schemas and in the capability contract (`search.budgets`,
+  `search.budget_tools`, `search.in_search_route_constraints`).
+
 ### Changed
 
 - Stream `.smi` stock files in `ChemEnv::load` and give stocks their own size

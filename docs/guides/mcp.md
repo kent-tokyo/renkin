@@ -31,6 +31,34 @@ being inferred from this page.
 stable/experimental status. Clients must reject unknown parameters rather than
 assuming they are ignored.
 
+## Search budgets
+
+`find_routes`, `find_pareto_routes` and `plan_with_constraints` accept the same
+budgets the native CLI carries, so an agent can bound a search by something
+other than depth:
+
+| Argument | Meaning |
+| --- | --- |
+| `beam_width` | Beam width; `0` (default) is the unlimited A* frontier. |
+| `max_expansions` | Deterministic expansion budget (Syntheseus/AiZynthFinder iteration limit); reproducible across machines, unlike a timeout. |
+| `max_tree_size` | Stop once this many search nodes exist (SynPlanner `max_tree_size`); a deterministic memory bound. |
+| `max_branching` | Keep at most this many distinct precursor sets per expanded molecule, cheapest first (ASKCOS `max_branching` / AiZynthFinder `cutoff_number`). |
+| `exclude_target_from_stock` | Never treat the target itself as stock, so an in-stock target still gets synthesis routes. |
+| `timeout_secs` | Cooperative wall-clock budget, 1..3600 s; routes found before the deadline are returned. |
+
+Absent means unlimited; a zero is refused rather than read as "stop before
+doing anything". When a budget ends the search, the response opens with
+`Search stopped by budget: <names>`, so a truncated answer is never
+indistinguishable from a complete one. The deterministic budgets and
+`exclude_target_from_stock` are standard-search arguments: with
+`search_mode: coverage` they are refused rather than silently ignored.
+
+`plan_with_constraints` enforces its route constraints *inside* the search, so
+a route rejected by a constraint does not consume one of the `max_routes`
+slots. When nothing eligible is found, the response says how many complete
+routes the constraints rejected, which separates "no eligible route within
+this budget" from "no route exists".
+
 ## Limits and receipts
 
 Every MCP surface exposes a machine-readable capability/limit contract. It

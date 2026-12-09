@@ -116,3 +116,43 @@ counts rather than wall clock:
   (1.35x with the fix, 2.85x without it).
 
 All three fail on `main` and pass with the fix.
+
+## Where the residual sits, with #299 and #302 both in `main`
+
+Re-measured on `main` at cc56275 (both fixes in) against v1.0.13, same
+configuration, both builds instrumented:
+
+| metric | v1.0.13 | `main` (cc56275) | delta |
+|---|---:|---:|---:|
+| p50 | 133.3 ms | 157.1 ms | +17.9% |
+| p95 | 609.0 ms | 587.3 ms | **-3.6%** |
+| total, 100 targets | 21.77 s | 22.03 s | +1.2% |
+| chematic `run_reactants` | 2.90 s | 4.32 s | +49.2% |
+| RENKIN precursor post-processing | 13.78 s | 11.76 s | -14.7% |
+| SA precompute | 3.83 s | 4.02 s | +5.1% |
+| VF2 matches | 99,591 | 178,398 | +79.1% |
+| product molecules built by chematic | 163,508 | 298,135 | +82.3% |
+| product sets returned / distinct | 95,999 / 95,999 | 172,981 / 94,334 | — |
+
+Aggregate time and p95 are now at or below the v1.0.13 baseline, and the
+routes are unchanged. The remaining p50 gap is **upstream, in chematic**,
+and it is the other half of the same orientation change: chematic enumerates
+79% more VF2 matches and builds a full product `Molecule` for every one of
+them, 298,135 builds for 94,334 distinct product sets. RENKIN can no longer
+pay for the duplicates after the fact -- it recognizes and drops them -- but
+it cannot avoid chematic having built them, because products are constructed
+before `run_reactants` returns.
+
+That cost falls hardest on mid-sized targets, which is exactly why the
+median moved while the total did not. Binned by baseline time, the fastest
+20% of targets are +38.9% and the middle 20% +16.0%, while the slowest 20%
+are **-14.8%**: RENKIN's savings scale with the number of duplicate product
+sets it skips, which is largest on the big targets, whereas chematic's extra
+product-building is paid everywhere.
+
+Scaling `run_reactants` time by the distinct fraction (94,334 / 172,981)
+puts it at about 2.35 s, i.e. roughly 2 s of the 100-target run, which is
+the whole remaining p50 gap. Closing it means uniquifying, inside chematic,
+the matches that map one atom set to one product graph -- or exposing that
+as an option on `run_reactants`. Nothing in RENKIN's candidate path is left
+to recover.

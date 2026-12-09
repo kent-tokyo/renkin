@@ -184,6 +184,22 @@ struct SidecarFile {
 
 const SUPPORTED_SIDECAR_SCHEMA_VERSION: u32 = 2;
 
+/// The sidecar shipped with the binary, for the checked-in extracted
+/// templates. Embedded rather than read from `data/` so a released binary
+/// can apply the ring-context guard by default (Issue #72) wherever it runs.
+const BUILTIN_SIDECAR_JSON: &str = include_str!("../data/ring_context_metadata_500.json");
+
+/// Label used in place of a path in this sidecar's error messages.
+const BUILTIN_SIDECAR_LABEL: &str = "<built-in data/ring_context_metadata_500.json>";
+
+/// `sha256` of the template file `BUILTIN_SIDECAR_JSON` was generated from
+/// (`data/templates_extracted{,_500}.smi`, which are byte-identical). Kept
+/// as a constant so the match check costs one hash and no JSON parse; a
+/// test asserts it equals the embedded sidecar's own
+/// `template_file_sha256`, so the two cannot drift.
+const BUILTIN_TEMPLATE_FILE_SHA256: &str =
+    "01cc64b636f4b4690b00dbb0b606c40b64bc94c511b86f336a30d795aba4bb82";
+
 /// Recomputes the `RingBondIntent` a changed bond's own observation counts
 /// imply, mirroring `generate_ring_context_metadata.py`'s `classify_intent`
 /// exactly (an ambiguous single-occurrence disagreement folds into
@@ -287,7 +303,44 @@ impl RingContextGuard {
             .map_err(|e| {
                 anyhow::anyhow!("ring-context sidecar {sidecar_path} could not be read: {e}")
             })?;
-        let sidecar: SidecarFile = serde_json::from_str(&raw).map_err(|e| {
+        Self::load_from_str(&raw, sidecar_path, templates_smi_content)
+    }
+
+    /// The shipped sidecar for the checked-in extracted-template corpus,
+    /// embedded in the binary so a released `renkin` can resolve it with no
+    /// data directory alongside it. `data/templates_extracted.smi` and
+    /// `data/templates_extracted_500.smi` are byte-identical, so this one
+    /// sidecar covers both.
+    ///
+    /// Returns `Ok(None)` -- not an error -- when the caller's template
+    /// content is not that corpus: a user's own template file simply has no
+    /// shipped metadata, and the caller then stays unguarded (and says so)
+    /// rather than failing. Every other validation stays exactly as strict
+    /// as [`RingContextGuard::load`], since this is the same code path.
+    pub fn load_builtin(templates_smi_content: &str) -> anyhow::Result<Option<Self>> {
+        if !Self::builtin_matches(templates_smi_content) {
+            return Ok(None);
+        }
+        Self::load_from_str(
+            BUILTIN_SIDECAR_JSON,
+            BUILTIN_SIDECAR_LABEL,
+            templates_smi_content,
+        )
+        .map(Some)
+    }
+
+    /// Cheap content check used to decide whether the built-in sidecar
+    /// applies at all, without parsing its ~300 KB of JSON.
+    pub fn builtin_matches(templates_smi_content: &str) -> bool {
+        sha256_hex(Sha256::digest(templates_smi_content.as_bytes())) == BUILTIN_TEMPLATE_FILE_SHA256
+    }
+
+    fn load_from_str(
+        raw: &str,
+        sidecar_path: &str,
+        templates_smi_content: &str,
+    ) -> anyhow::Result<Self> {
+        let sidecar: SidecarFile = serde_json::from_str(raw).map_err(|e| {
             anyhow::anyhow!("ring-context sidecar {sidecar_path} failed to parse: {e}")
         })?;
         if sidecar.schema_version != SUPPORTED_SIDECAR_SCHEMA_VERSION {
@@ -1082,6 +1135,50 @@ mod tests {
 
     const EXTRACTED_9_SMIRKS: &str =
         "[C:4]-[N:5](-[C:1](=[O:2])-[c:3])-[C:6]>>O-[C:1](=[O:2])-[c:3].[C:4]-[NH:5]-[C:6]";
+
+    /// The constant that decides whether the built-in sidecar applies must
+    /// never drift from the sidecar it is embedded alongside, or the default
+    /// guard (Issue #72) would silently stop resolving.
+    #[test]
+    fn builtin_template_hash_matches_the_embedded_sidecar() {
+        let sidecar: SidecarFile = serde_json::from_str(BUILTIN_SIDECAR_JSON).unwrap();
+        assert_eq!(sidecar.template_file_sha256, BUILTIN_TEMPLATE_FILE_SHA256);
+        assert_eq!(sidecar.schema_version, SUPPORTED_SIDECAR_SCHEMA_VERSION);
+    }
+
+    /// Both checked-in template corpora are byte-identical, so the one
+    /// built-in sidecar must fully validate against each of them.
+    #[test]
+    fn builtin_sidecar_loads_for_every_checked_in_template_corpus() {
+        for path in [
+            "data/templates_extracted.smi",
+            "data/templates_extracted_500.smi",
+        ] {
+            let content = std::fs::read_to_string(path).unwrap();
+            assert!(
+                RingContextGuard::builtin_matches(&content),
+                "{path} should be covered by the built-in sidecar"
+            );
+            let guard = RingContextGuard::load_builtin(&content)
+                .unwrap_or_else(|e| panic!("{path}: {e}"))
+                .unwrap_or_else(|| panic!("{path}: built-in sidecar did not match"));
+            assert!(!guard.compiled.is_empty());
+        }
+    }
+
+    /// A template file the sidecar was not generated from is not an error:
+    /// the caller is told it is unguarded instead.
+    #[test]
+    fn builtin_sidecar_declines_an_unknown_template_set() {
+        assert!(!RingContextGuard::builtin_matches(
+            "# not the shipped corpus\n"
+        ));
+        assert!(
+            RingContextGuard::load_builtin("# not the shipped corpus\n")
+                .unwrap()
+                .is_none()
+        );
+    }
 
     fn extracted_9_rule() -> RetroRule {
         RetroRule {

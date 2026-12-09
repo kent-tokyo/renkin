@@ -130,7 +130,7 @@ smallvec = { version = "1", features = ["union"] }
 sha2 = "0.11"
 
 # PyO3: Python bindings (optional)
-pyo3 = { version = "0.29", optional = true }
+pyo3 = { version = "0.30", optional = true }
 
 # tract-onnx: Pure Rust ONNX inference (no C/C++ dependency)
 tract-onnx = { version = "0.23", optional = true }
@@ -142,7 +142,5 @@ tract-onnx = { version = "0.23", optional = true }
 rayon = "1"
 flate2 = "1"
 
-# WASM: needed for chematic's internal random usage
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
-getrandom = { version = "0.2", features = ["js"] }

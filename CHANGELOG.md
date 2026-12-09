@@ -28,7 +28,14 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ordering-only `prefer_reaction_families` clause is unchanged. An
   unconstrained search is byte-for-byte unchanged, output and stats JSON
   included.
-
+- `--format explain` now prints template-level `condition_candidates` and
+  `reported_yields` from a `schema_version: 1` evidence sidecar, each with its
+  cited references. Previously only substrate examples and warnings were
+  shown (#41).
+- `--format html` and `renkin report` show each step's reaction family,
+  rule-author default conditions, curated conditions, reported yields,
+  examples, warnings, and references, labelled by provenance. A saved JSON
+  result keeps this information when rendered (#41).
 - Warn on stderr, at template-load time, when `--templates` loads extracted
   templates and no `--ring-context-policy` is given: those templates carry no
   ring-membership information, so ring-breaking disconnections go undetected

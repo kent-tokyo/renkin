@@ -75,6 +75,22 @@ achieved; it is still not a prediction for an unobserved experiment.
 signals. An empty warning list means no warning was curated, not that no risk
 exists.
 
+## Where conditions, yields, and references are shown
+
+| Output | Rule-author default conditions | Sidecar evidence |
+| --- | --- | --- |
+| `--format json`, Python `find_routes` | `steps[].conditions` | `steps[].evidence` |
+| `--format explain` | labelled "not literature-derived" | template-level conditions and yields, examples, warnings, references |
+| `--format html`, `renkin report` | labelled as a rule-author default | conditions, reported yields, examples, warnings, references per step |
+
+`renkin report` renders the same per-step block from a saved JSON result, so a
+route exported earlier keeps its evidence without re-running the search.
+
+Nothing is shown for a step that carries no curated data: an output with no
+conditions, yield, or reference means none was recorded, not that the step is
+condition-free. Extracted templates have no rule-author defaults at all —
+their conditions and yields can only come from a sidecar.
+
 ## Importing from ORD (Open Reaction Database)
 
 For a locally downloaded Open Reaction Database corpus, run the offline

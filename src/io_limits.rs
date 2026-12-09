@@ -14,6 +14,28 @@ pub const MAX_TEXT_LINE_BYTES: usize = 64 * 1024;
 /// silently receive a larger allocation budget.
 pub const MAX_RETRO_ARTIFACT_BYTES: u64 = 128 * 1024 * 1024;
 
+/// A building-block stock is the one caller-supplied text file whose realistic
+/// size is set by a vendor catalog rather than by a human writing a config:
+/// AiZynthFinder's default public ZINC stock is 17,422,831 compounds, which is
+/// roughly 800 MB of `.smi` text (Issue #86). The shared 64 MiB cap rejected
+/// any such catalog outright, so stocks get their own, deliberately larger
+/// cap, kept separate so no ordinary text input inherits this budget.
+///
+/// `ChemEnv::load` streams a `.smi` stock line by line, so this bounds the
+/// file, not a buffer held in memory. A compiled `.rstock` is still read whole
+/// (its decoder needs the full payload to verify hashes), which is why it has
+/// its own, smaller cap below.
+pub const MAX_STOCK_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// A compiled `.rstock` snapshot is read into memory in one piece, so this cap
+/// is a direct allocation bound, unlike [`MAX_STOCK_FILE_BYTES`]. The format
+/// stores one canonical SMILES per molecule and no source columns, so it is
+/// smaller than the `.smi` it was compiled from — a 17.4M-compound catalog of
+/// typical building blocks lands well inside this cap. Raise it only together
+/// with a fresh measurement of the decoder's peak RSS, which this bound is
+/// there to keep predictable.
+pub const MAX_COMPILED_STOCK_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Read one UTF-8 line without allocating beyond the shared line cap. An
 /// oversized line is consumed through its newline before returning an error,
 /// so a streaming caller can safely continue with the following record.
@@ -97,6 +119,68 @@ pub fn read_bounded_bytes_file(path: &str, label: &str) -> Result<Vec<u8>> {
 /// Path-generic byte reader for binary artifacts and provenance hashing.
 pub fn read_bounded_bytes_path(path: impl AsRef<Path>, label: &str) -> Result<Vec<u8>> {
     read_bounded_bytes_path_with_limit(path, label, MAX_TEXT_FILE_BYTES)
+}
+
+/// Open a text file for streaming under an explicit hard cap, applying the
+/// same symlink and regular-file checks as the whole-file readers. Use this
+/// where a caller-supplied file is legitimately larger than it is sensible to
+/// hold in memory (a vendor stock catalog, Issue #86); read its lines with
+/// [`read_bounded_line`], which keeps the per-line cap.
+///
+/// The cap is checked against the file's declared length before any read and
+/// again as bytes are consumed, so a file that grows while being read, or
+/// whose metadata understates it, cannot stream past the bound.
+pub fn open_bounded_reader_with_limit(
+    path: impl AsRef<Path>,
+    label: &str,
+    max_bytes: u64,
+) -> Result<impl BufRead> {
+    let path = path.as_ref();
+    let link_metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect {label} {}", path.display()))?;
+    if link_metadata.file_type().is_symlink() {
+        bail!("{label} {path:?} must not be a symlink");
+    }
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("failed to read {label} {}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .with_context(|| format!("failed to inspect {label} {}", path.display()))?;
+    if !metadata.is_file() {
+        bail!("{label} {path:?} is not a regular file");
+    }
+    if metadata.len() > max_bytes {
+        bail!("resource_exhausted: {label} exceeds {} bytes", max_bytes);
+    }
+    Ok(std::io::BufReader::new(BoundedRead {
+        inner: file.take(max_bytes + 1),
+        label: label.to_owned(),
+        max_bytes,
+        read: 0,
+    }))
+}
+
+/// Fails the read, rather than truncating it, once a stream passes its cap --
+/// truncation would silently drop stock entries.
+struct BoundedRead<R> {
+    inner: std::io::Take<R>,
+    label: String,
+    max_bytes: u64,
+    read: u64,
+}
+
+impl<R: Read> Read for BoundedRead<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(buffer)?;
+        self.read += count as u64;
+        if self.read > self.max_bytes {
+            return Err(std::io::Error::other(format!(
+                "resource_exhausted: {} exceeds {} bytes",
+                self.label, self.max_bytes
+            )));
+        }
+        Ok(count)
+    }
 }
 
 /// Path-generic byte reader with an explicit, caller-selected hard cap.

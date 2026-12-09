@@ -18,8 +18,13 @@ from statistics import median
 
 try:
     from .four_tool_record import FourToolRecord, load_records
+    from .warm_arm_protocol import (
+        MAX_RESOLUTION_FRACTION_OF_MEDIAN,
+        WARM_TIMING_BRACKET,
+    )
 except ImportError:  # direct ``python scripts/four_tool_report.py`` execution
     from four_tool_record import FourToolRecord, load_records
+    from warm_arm_protocol import MAX_RESOLUTION_FRACTION_OF_MEDIAN, WARM_TIMING_BRACKET
 
 
 def wilson_interval(successes: int, trials: int, z: float = 1.959963984540054) -> list[float] | None:
@@ -142,6 +147,7 @@ def summarize(records: list[FourToolRecord]) -> dict[str, object]:
                 for row in rows
                 if row.tool_specific.get(tool, {}).get("timing_bracket") is not None
             }),
+            "warm_worker": _warm_worker_summary(tool, rows),
         })
     comparisons = {}
     for index, left in enumerate(summaries):
@@ -160,6 +166,7 @@ def summarize(records: list[FourToolRecord]) -> dict[str, object]:
         "groups": summaries,
         "paired_comparisons": comparisons,
         "planning_time_comparability": _planning_comparability(summaries),
+        "warm_arm_comparability": _warm_arm_comparability(summaries),
     }
 
 
@@ -204,12 +211,185 @@ def _planning_comparability(summaries: list[dict[str, object]]) -> dict[str, obj
     }
 
 
+def _warm_worker_summary(tool: str, rows: list[FourToolRecord]) -> dict[str, object] | None:
+    """Collect what a warm arm's rows say about their shared worker.
+
+    Returns None for a cold arm, which is how the report tells the two kinds
+    of arm apart: a warm row carries ``tool_specific.<tool>.warm_worker``,
+    written by ``scripts/warm_arm_protocol.py``. The values are read from the
+    rows rather than re-derived, and disagreement inside one arm is kept
+    visible instead of being collapsed to the first value.
+    """
+    blocks = [
+        row.tool_specific.get(tool, {}).get("warm_worker")
+        for row in rows
+        if isinstance(row.tool_specific.get(tool, {}).get("warm_worker"), dict)
+    ]
+    if not blocks:
+        return None
+    measured = [row for row in rows if row.planning_elapsed_ms is not None]
+    init_values = sorted({float(block["init_elapsed_ms"]) for block in blocks})
+    return {
+        "n_warm_rows": len(blocks),
+        "init_elapsed_ms": init_values,
+        "amortized_init_per_target_ms": (
+            [value / len(measured) for value in init_values] if measured else None
+        ),
+        "process_count": sorted({int(block.get("process_count", 0)) for block in blocks}),
+        "cross_target_state": sorted({
+            str(block.get("cross_target_state")) for block in blocks
+        }),
+        "timer_resolution_ms": sorted({
+            float(block.get("timer_resolution_ms", 0.0)) for block in blocks
+        }),
+        "timer_source": sorted({str(block.get("timer_source")) for block in blocks}),
+        "replay_supported": sorted({bool(block.get("replay_supported")) for block in blocks}),
+    }
+
+
+def _warm_arm_comparability(summaries: list[dict[str, object]]) -> dict[str, object]:
+    """State whether the warm arms may be read against each other here.
+
+    ``scripts/warm_arm_protocol.py`` gates a warm run while the run artifacts
+    are still around; by report time only the rows survive, so the same
+    conditions are re-checked from what the rows carry. The checks are the
+    ones a reader would otherwise have to trust: one process per arm, a
+    cross-target state that was actually measured, a timer fine enough for the
+    arm's own median, and no cold arm sharing the warm column.
+    """
+    warm = [group for group in summaries if group.get("warm_worker")]
+    if not warm:
+        return {
+            "warm_arms": [],
+            "cold_arms_in_the_warm_column": [],
+            "comparable_across_arms": False,
+            "reasons": ["no warm-worker arm is present in these records"],
+        }
+    names = {id(group): f"{group['tool']}:{group['arm_id']}" for group in summaries}
+    reasons: list[str] = []
+
+    cold_in_column = sorted(
+        names[id(group)] for group in summaries
+        if not group.get("warm_worker")
+        and WARM_TIMING_BRACKET in (group.get("timing_brackets") or [])
+    )
+    if cold_in_column:
+        reasons.append(
+            "these arms declare the warm bracket without warm-worker metadata: "
+            + ", ".join(cold_in_column)
+        )
+
+    restarted = sorted(
+        names[id(group)] for group in warm
+        if group["warm_worker"]["process_count"] != [1]  # type: ignore[index]
+    )
+    if restarted:
+        reasons.append(
+            "these warm arms did not initialize exactly once: " + ", ".join(restarted)
+        )
+
+    unmeasured_state = sorted(
+        f"{names[id(group)]} ({', '.join(group['warm_worker']['cross_target_state'])})"  # type: ignore[index]
+        for group in warm
+        if group["warm_worker"]["cross_target_state"] != ["init_only"]  # type: ignore[index]
+    )
+    if unmeasured_state:
+        reasons.append(
+            "these warm arms do not have a measured init_only cross-target state, so "
+            "their per-target time may be a throughput figure: "
+            + ", ".join(unmeasured_state)
+        )
+
+    coarse = []
+    for group in warm:
+        median_ms = group["planning_elapsed_ms"]["median"]  # type: ignore[index]
+        resolutions = group["warm_worker"]["timer_resolution_ms"]  # type: ignore[index]
+        if median_ms is None or not resolutions:
+            continue
+        if max(resolutions) > float(median_ms) * MAX_RESOLUTION_FRACTION_OF_MEDIAN:
+            coarse.append(
+                f"{names[id(group)]} ({max(resolutions)} ms against a "
+                f"{float(median_ms):.1f} ms median)"
+            )
+    if coarse:
+        reasons.append(
+            "these warm arms cannot resolve their own planning times: " + ", ".join(sorted(coarse))
+        )
+
+    brackets = sorted({
+        bracket for group in warm for bracket in (group.get("timing_brackets") or [])
+    })
+    if brackets != [WARM_TIMING_BRACKET]:
+        reasons.append(
+            "warm arms must declare exactly the warm bracket; found: "
+            + (", ".join(brackets) or "none")
+        )
+
+    return {
+        "warm_arms": sorted(names[id(group)] for group in warm),
+        "cold_arms_in_the_warm_column": cold_in_column,
+        "comparable_across_arms": not reasons,
+        "reasons": reasons,
+    }
+
+
 def _rate_text(value: dict[str, object]) -> str:
     rate = value["rate"]
     if rate is None:
         return "not_measured"
     interval = value["wilson_95"]
     return f"{value['successes']}/{value['trials']} ({float(rate):.3f}; 95% CI {interval[0]:.3f}-{interval[1]:.3f})"
+
+
+def _render_warm_section(payload: dict[str, object]) -> list[str]:
+    """Render the warm-worker arms separately from the cold ones.
+
+    A warm cell and a cold cell are different quantities -- one excludes the
+    initialization the other is mostly made of -- so they never share a table
+    here, however similar the column headings look.
+    """
+    warm_groups = [group for group in payload["groups"] if group.get("warm_worker")]
+    if not warm_groups:
+        return []
+    comparability = payload.get("warm_arm_comparability") or {}
+    lines = [
+        "",
+        "## Warm-worker arms (Arm L-W)",
+        "",
+        "Initialization is paid once per run and is reported at worker level; it is "
+        "never divided into a per-target cell. See "
+        "`docs/benchmark/arm-l-warm-worker-protocol.md`.",
+        "",
+    ]
+    if not comparability.get("comparable_across_arms"):
+        lines += [
+            "> The warm planning column is **not comparable across these arms**: "
+            + " ".join(f"{reason}." for reason in comparability.get("reasons", [])),
+            "",
+        ]
+    lines += [
+        "| Tool / arm | Warm rows | Warm planning p50 / p95 (ms) | Init once (ms) | "
+        "Init amortized per target (ms) | Timer resolution (ms) | Cross-target state |",
+        "|---|---:|---:|---:|---:|---:|---|",
+    ]
+    for group in warm_groups:
+        warm = group["warm_worker"]
+        planning = group["planning_elapsed_ms"]
+        latency = ("not_measured" if planning["median"] is None else
+                   f"{planning['median']} / {planning['p95']}")
+        amortized = warm["amortized_init_per_target_ms"]
+        lines.append(
+            f"| `{group['tool']}` / `{group['arm_id']}` | {warm['n_warm_rows']} | "
+            f"{latency} | {_join_numbers(warm['init_elapsed_ms'])} | "
+            f"{'n/a' if amortized is None else _join_numbers(amortized)} | "
+            f"{_join_numbers(warm['timer_resolution_ms'])} | "
+            f"{', '.join(warm['cross_target_state'])} |"
+        )
+    return lines
+
+
+def _join_numbers(values: list[float]) -> str:
+    return ", ".join(f"{float(value):.1f}" for value in values)
 
 
 def render_markdown(payload: dict[str, object]) -> str:
@@ -252,6 +432,7 @@ def render_markdown(payload: dict[str, object]) -> str:
             f"{_rate_text(group['strict_route_to_shared_stock'])} | "
             f"{latency} | {bracket_text} | {rss_text} | {enforcement} |"
         )
+    lines += _render_warm_section(payload)
     lines += [
         "",
         "## Run-status accounting",

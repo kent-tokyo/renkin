@@ -1,31 +1,39 @@
 #!/usr/bin/env python3
-"""SynPlanner warm-worker arm: one `synplan planning` process, N targets.
+"""SynPlanner warm-worker arm, with the timer on our side.
 
-SynPlanner is warm by construction: its `planning` subcommand takes a target
-file and plans every target in one process, so the policy network and the
-value network are loaded once. The difficulty is not the warming, it is the
-timer.
+SynPlanner is warm by construction: its `planning` subcommand plans a whole
+target file in one process, so the policy and value networks load once. The
+difficulty was never the warming, it was the timer. The CLI's only
+planner-only number is `search_time` in `tree_search_stats.csv`, and
+`Tree.to_stats_dict` writes it as `round(self.curr_time, 1)` — 0.1 s
+resolution, a quantization error of tens of percent against a warm target of a
+few hundred milliseconds. Its route export is also keyed by target SMILES, so
+the same target cannot be planned twice in one process and read back, which
+leaves the replay comparison unavailable.
 
-The only planner-only number SynPlanner exposes is `search_time` in
-`tree_search_stats.csv`, written at 0.1 s resolution. Against a warm target
-that takes a few hundred milliseconds that is a quantization error of tens of
-percent, so this arm is expected to fail the resolution gate in
-`scripts/warm_arm_protocol.py` and be reported as `not_measured` rather than
-rounded into a comparison. The run is still worth producing: it gives the
-arm's solve outcomes, its one-off initialization cost and its throughput.
+So this runner has two modes:
 
-Two consequences are declared in the artifact rather than left implicit:
+* `--mode in-process` (default) loads SynPlanner's resources once through its
+  own public helpers, then per target builds a `Tree` and times `tree.run()`
+  with our timer. Tree construction sits outside the timer, exactly as the
+  Syntheseus arm keeps its per-target search construction outside. This is the
+  mode that makes the arm admissible: µs resolution and a real replay pass.
+* `--mode cli` drives `synplan planning` and reads `tree_search_stats.csv`. It
+  is kept because it is what a user reproduces from the public CLI, and it
+  declares `timer_resolution_ms = 100` and `replay_supported = False` so the
+  protocol's gates mark it `not_measured` rather than rounding it into a
+  comparison.
 
-* `timer_resolution_ms = 100`, which the protocol's gate acts on.
-* `replay_supported = False`. SynPlanner's route export is a dictionary keyed
-  by target SMILES, so planning the same target twice in one process collapses
-  into one entry and the replay comparison is unavailable. The arm therefore
-  declares `cross_target_state = undetermined`.
+The in-process mode mirrors `synplan.interfaces.cli.planning_cli`'s own
+configuration handling (verified against synplanner 1.7.0) rather than
+reimplementing it, so the arm stays a documented public configuration: the
+same YAML, the same policy and evaluation construction, the same
+`Tree`. Nothing about the search is tuned here.
 
-Closing this gap needs an in-process wrapper around SynPlanner's search API
-with our own timer, the way the Syntheseus and AiZynthFinder arms do it. Until
-that exists, a four-way warm latency table has three arms and a documented
-hole, which is a better outcome than a fourth column that looks comparable.
+A target that is already a building block is not searched by SynPlanner at all
+("buy it instead"). That outcome is recorded as a measured, unsolved target
+with the membership check's own time, and flagged, rather than dropped — the
+protocol requires every arm to report the same target set.
 """
 
 from __future__ import annotations
@@ -42,25 +50,31 @@ try:
     from .warm_arm_protocol import (
         WarmArmError,
         WarmArmRun,
+        WarmPlanOutcome,
         WarmTargetMeasurement,
         build_warm_run,
         load_targets,
         plan_order,
         target_smiles_of,
+        time_plan_order,
     )
 except ImportError:  # direct script execution
     from warm_arm_protocol import (
         WarmArmError,
         WarmArmRun,
+        WarmPlanOutcome,
         WarmTargetMeasurement,
         build_warm_run,
         load_targets,
         plan_order,
         target_smiles_of,
+        time_plan_order,
     )
 
-TIMER_SOURCE = "SynPlanner tree_search_stats.csv search_time (0.1 s resolution)"
-TIMER_RESOLUTION_MS = 100.0
+CLI_TIMER_SOURCE = "SynPlanner tree_search_stats.csv search_time (0.1 s resolution)"
+CLI_TIMER_RESOLUTION_MS = 100.0
+IN_PROCESS_TIMER_SOURCE = "in-process time.monotonic around synplan Tree.run()"
+IN_PROCESS_TIMER_RESOLUTION_MS = 0.001
 INIT_INCLUDES = [
     "process_start",
     "imports",
@@ -163,7 +177,7 @@ def measurements_from_stats(
     return measurements
 
 
-def build_run(
+def build_cli_run(
     stats: list[dict[str, Any]],
     targets: list[dict[str, Any]],
     *,
@@ -180,8 +194,8 @@ def build_run(
         init_elapsed_ms=init_elapsed_ms,
         process_wall_clock_ms=process_wall_clock_ms,
         passes=1,
-        timer_source=TIMER_SOURCE,
-        timer_resolution_ms=TIMER_RESOLUTION_MS,
+        timer_source=CLI_TIMER_SOURCE,
+        timer_resolution_ms=CLI_TIMER_RESOLUTION_MS,
         init_includes=INIT_INCLUDES,
         replay_supported=False,
         tool_version=tool_version,
@@ -209,7 +223,7 @@ def derived_init_ms(stats: list[dict[str, Any]], process_wall_clock_ms: float) -
     return max(process_wall_clock_ms - planned, 0.0)
 
 
-def run(args: argparse.Namespace) -> WarmArmRun:
+def run_cli(args: argparse.Namespace) -> WarmArmRun:
     targets = load_targets(args.targets, args.limit)
     work = Path(args.output).with_suffix("")
     work.mkdir(parents=True, exist_ok=True)
@@ -230,7 +244,7 @@ def run(args: argparse.Namespace) -> WarmArmRun:
     if not stats_path.exists():
         raise WarmArmError(f"missing SynPlanner statistics: {stats_path}")
     stats = parse_search_stats(stats_path)
-    return build_run(
+    return build_cli_run(
         stats,
         targets,
         arm_id=args.arm_id,
@@ -241,22 +255,239 @@ def run(args: argparse.Namespace) -> WarmArmRun:
     )
 
 
+def make_planner(
+    args: argparse.Namespace,
+) -> tuple[Any, float, list[list[dict[str, Any]]]]:
+    """Load SynPlanner's resources once and return its per-target planner call.
+
+    The configuration handling mirrors ``synplan.interfaces.cli.planning_cli``
+    so this stays the tool's own documented public configuration: the same
+    YAML keys, the same policy and evaluation construction, the same ``Tree``.
+    Only the loop and the timer are ours.
+    """
+    started = time.monotonic()
+    import yaml
+    from synplan.chem.utils import mol_from_smiles
+    from synplan.mcts.config import CombinedPolicyConfig
+    from synplan.mcts.evaluation import (
+        PolicyEvaluationConfig,
+        RandomEvaluationConfig,
+        RDKitEvaluationConfig,
+        RolloutEvaluationConfig,
+        ValueNetworkEvaluationConfig,
+    )
+    from synplan.mcts.search import build_target_routes
+    from synplan.mcts.tree import Tree, TreeConfig
+    from synplan.ml.config import PolicyNetworkConfig
+    from synplan.utils.loading import (
+        load_building_blocks,
+        load_combined_policy_function,
+        load_evaluation_function,
+        load_policy_function,
+        load_reaction_rules,
+    )
+
+    with open(args.config, encoding="utf-8") as handle:
+        config = yaml.safe_load(handle)
+    search_config = dict(config["tree"])
+    if "combined_policy" in config:
+        policy_function = load_combined_policy_function(
+            combined_config=CombinedPolicyConfig.from_dict(config["combined_policy"])
+        )
+    else:
+        policy_function = load_policy_function(
+            policy_config=PolicyNetworkConfig.from_dict(
+                {**config["node_expansion"], "weights_path": args.policy_network}
+            )
+        )
+    reaction_rules = load_reaction_rules(args.reaction_rules)
+    building_blocks = load_building_blocks(args.building_blocks, standardize=False)
+
+    node_evaluation = config.get("node_evaluation", {})
+    evaluation_type = node_evaluation.get("evaluation_type", "rollout")
+    normalize = node_evaluation.get("normalize", False)
+    if evaluation_type == "gcn":
+        if not args.value_network:
+            raise WarmArmError("value_network is required when evaluation_type is 'gcn'")
+        evaluation_config = ValueNetworkEvaluationConfig(
+            weights_path=args.value_network, normalize=normalize
+        )
+    elif evaluation_type == "rollout":
+        evaluation_config = RolloutEvaluationConfig(
+            policy_network=policy_function,
+            reaction_rules=reaction_rules,
+            building_blocks=building_blocks,
+            min_mol_size=search_config.get("min_mol_size", 6),
+            max_depth=search_config.get("max_depth", 6),
+            normalize=normalize,
+        )
+    elif evaluation_type == "random":
+        evaluation_config = RandomEvaluationConfig(normalize=normalize)
+    elif evaluation_type == "policy":
+        evaluation_config = PolicyEvaluationConfig(normalize=normalize)
+    elif evaluation_type == "rdkit":
+        evaluation_config = RDKitEvaluationConfig(
+            score_function=node_evaluation.get("score_function", "sascore"),
+            normalize=normalize,
+        )
+    else:
+        raise WarmArmError(f"unknown evaluation_type {evaluation_type!r}")
+    evaluation_function = load_evaluation_function(evaluation_config)
+
+    tree_config = TreeConfig.from_dict(search_config)
+    tree_config.silent = True
+    collected_routes: list[list[dict[str, Any]]] = []
+
+    def plan(smiles: str) -> WarmPlanOutcome:
+        target_mol = mol_from_smiles(smiles)
+        if str(target_mol) in building_blocks:
+            # SynPlanner does not search a target that is already purchasable.
+            # Recorded as a measured, unsolved target so the arm still reports
+            # the same target set as the others.
+            collected_routes.append([])
+            return WarmPlanOutcome(route_found=False, route_count=0)
+        # Tree construction is per-target by necessity and is kept outside the
+        # timed call, like the model load.
+        tree = Tree(
+            target=target_mol,
+            config=tree_config,
+            reaction_rules=reaction_rules,
+            building_blocks=building_blocks,
+            expansion_function=policy_function,
+            evaluation_function=evaluation_function,
+        )
+        started_call = time.monotonic()
+        tree.run()
+        elapsed_ms = (time.monotonic() - started_call) * 1000
+        # Route extraction walks the finished tree, so it is outside the
+        # bracket this arm declares.
+        routes = build_target_routes(tree)
+        collected_routes.append(routes)
+        return WarmPlanOutcome(
+            route_found=bool(tree.winning_nodes),
+            route_count=len(routes),
+            planning_elapsed_ms=elapsed_ms,
+        )
+
+    init_elapsed_ms = (time.monotonic() - started) * 1000
+    return plan, init_elapsed_ms, collected_routes
+
+
+def attach_route_artifacts(
+    measurements: list[WarmTargetMeasurement],
+    collected_routes: list[list[dict[str, Any]]],
+    *,
+    routes_dir: Path | None = None,
+) -> None:
+    """Record the rank-1 route hash, and optionally the route itself.
+
+    The routes are collected in plan order, which is the order of the
+    measurements, so they are paired positionally rather than by SMILES: in a
+    replay run the same target appears twice.
+    """
+    if len(collected_routes) != len(measurements):
+        raise WarmArmError(
+            f"collected {len(collected_routes)} route lists for {len(measurements)} measurements"
+        )
+    if routes_dir is not None:
+        routes_dir.mkdir(parents=True, exist_ok=True)
+    for measurement, routes in zip(measurements, collected_routes):
+        if not routes:
+            continue
+        measurement.route_artifact_sha256 = canonical_sha256(routes[0])
+        if routes_dir is not None and measurement.pass_index == 1:
+            path = routes_dir / f"{measurement.target_id}.json"
+            path.write_text(json.dumps({"0": routes[0]}), encoding="utf-8")
+
+
+def canonical_sha256(value: Any) -> str:
+    import hashlib
+
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_in_process_run(
+    measurements: list[WarmTargetMeasurement],
+    *,
+    arm_id: str,
+    init_elapsed_ms: float,
+    process_wall_clock_ms: float,
+    passes: int,
+    tool_version: str | None = None,
+    resource_enforcement: str | None = None,
+) -> WarmArmRun:
+    return build_warm_run(
+        measurements,
+        tool="synplanner",
+        arm_id=arm_id,
+        init_elapsed_ms=init_elapsed_ms,
+        process_wall_clock_ms=process_wall_clock_ms,
+        passes=passes,
+        timer_source=IN_PROCESS_TIMER_SOURCE,
+        timer_resolution_ms=IN_PROCESS_TIMER_RESOLUTION_MS,
+        init_includes=INIT_INCLUDES,
+        tool_version=tool_version,
+        resource_enforcement=resource_enforcement,
+        notes=[
+            "Configuration handling mirrors synplan.interfaces.cli.planning_cli; "
+            "the loop and the timer are the harness's.",
+            "tree_search_stats.csv's search_time is not used: it is rounded to 0.1 s.",
+            "A target already in the building blocks is recorded unsolved and unsearched, "
+            "which is SynPlanner's own behaviour.",
+        ],
+    )
+
+
+def run_in_process(args: argparse.Namespace) -> WarmArmRun:
+    targets = load_targets(args.targets, args.limit)
+    process_started = time.monotonic()
+    planner, init_elapsed_ms, collected_routes = make_planner(args)
+    measurements = time_plan_order(targets, passes=args.passes, planner=planner)
+    work = Path(args.output).with_suffix("")
+    attach_route_artifacts(measurements, collected_routes, routes_dir=work / "routes")
+    return build_in_process_run(
+        measurements,
+        arm_id=args.arm_id,
+        init_elapsed_ms=init_elapsed_ms,
+        process_wall_clock_ms=(time.monotonic() - process_started) * 1000,
+        passes=args.passes,
+        tool_version=args.tool_version,
+        resource_enforcement=args.resource_enforcement,
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--targets", required=True, help="frozen target manifest (JSONL)")
-    parser.add_argument("--synplan", required=True)
+    parser.add_argument(
+        "--mode", choices=("in-process", "cli"), default="in-process",
+        help="in-process owns the timer; cli reads SynPlanner's 0.1 s search_time",
+    )
+    parser.add_argument("--synplan", help="synplan executable (--mode cli only)")
+    parser.add_argument("--passes", type=int, default=2, help="2 runs the replay pass")
     parser.add_argument("--config", required=True)
     parser.add_argument("--reaction-rules", required=True, dest="reaction_rules")
     parser.add_argument("--building-blocks", required=True, dest="building_blocks")
     parser.add_argument("--policy-network", required=True, dest="policy_network")
-    parser.add_argument("--value-network", required=True, dest="value_network")
-    parser.add_argument("--arm-id", default="synplanner-1.7.0-warm-worker")
+    parser.add_argument(
+        "--value-network", dest="value_network", default="",
+        help="required for --mode cli and for evaluation_type=gcn",
+    )
+    parser.add_argument("--arm-id")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--tool-version")
     parser.add_argument("--resource-enforcement")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
-    warm_run = run(args)
+    if args.mode == "cli":
+        if not args.synplan or not args.value_network:
+            parser.error("--mode cli requires --synplan and --value-network")
+        args.arm_id = args.arm_id or "synplanner-1.7.0-cli-batch"
+        warm_run = run_cli(args)
+    else:
+        args.arm_id = args.arm_id or "synplanner-1.7.0-warm-worker"
+        warm_run = run_in_process(args)
     warm_run.write(args.output)
     print(json.dumps({
         "schema_version": warm_run.schema_version,

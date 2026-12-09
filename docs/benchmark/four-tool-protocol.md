@@ -176,3 +176,89 @@ integrated runner copies the verified image identities and their hash into its
 run manifest. The formal report is not
 ready for publication until an independent clean checkout reproduces the
 aggregate results from the tagged artifact.
+
+## 2026-12 revision: version pins and the speed question
+
+This section amends the protocol for the re-run requested after the
+2026-09-16 r2 result (`phase55-r2-result-20260916.md`), which covered only
+RENKIN `1.0.7` and AiZynthFinder `4.4.1` and predates three RENKIN releases.
+
+### Candidate version pins
+
+| Arm | Pin | Admission status |
+|---|---|---|
+| RENKIN | current `main` at the measured commit, after PR #299 and the SA-precompute fix land | pending those merges |
+| AiZynthFinder | `4.4.1` (unchanged; still the latest release) | image recipe already built and digest-pinned |
+| Syntheseus | `0.9.0` | **not admissible yet** — see below |
+| SynPlanner | `1.7.0` | arm IDs in `scripts/*` still say `1.6.0`; needs a re-pin and an export-surface re-check |
+
+Resolver check run 2026-12-09 in a clean venv: `syntheseus==0.9.0` and
+`synplanner==1.7.0` both resolve with no conflicts (`syntheseus 0.9.0` pulls
+rdkit 2026.9.3, numpy 2.5.5, networkx 3.7, omegaconf 2.4.0).
+
+`syntheseus 0.9.0` is outside the interval `renkin[syntheseus]` declares and
+verifies (`>=0.7.2,<=0.8.0`, deliberately capped — see the comment in
+`pyproject.toml` and `docs/design/syntheseus-0.8-compatibility-spike.md`).
+Running it as a formal arm requires a 0.9 compatibility spike and an exact-version
+CI entry first. Until then its cells are `not_measured`; "verified" and "probably
+still works" are not the same claim.
+
+### RENKIN configuration must be pinned explicitly
+
+PR #298 makes the ring-context guard default to `conservative` for the shipped
+template corpora. The archived 2026-09 numbers were measured with no guard,
+because the adapter passed no policy at all. Both arms therefore state the
+policy on the command line:
+
+- Arm N (native public configuration): `--ring-context-policy conservative`,
+  which is what a user of the shipped binary now reproduces.
+- Secondary ablation: `--ring-context-policy disabled`, reported separately.
+
+The #66 500-target ablation found no significant difference between them
+(−0.8 pt, 95% CI [−1.6, −0.2], p=0.125), so this is a reproducibility
+requirement, not an expected gain.
+
+### What a speed metric can and cannot say here
+
+Per-target metrics recorded under both the shared stock (Arm S) and each
+tool's own default stock (Arm N): solve rate, planning p50/p95, peak RSS with
+its measurement method, and timeouts. `scripts/four_tool_report.py` already
+emits all four.
+
+Time to first route is **not** currently a cross-tool metric. No competitor
+arm instruments it, and a batch wrapper can only observe per-target wall clock
+from process start to exit. Reporting it for RENKIN alone, or inferring it from
+total elapsed time, would be exactly the substitution this protocol's Arm L
+section forbids. It is reported as a RENKIN-internal receipt, with the other
+three arms recorded as `not_measured`, unless and until each tool's runner is
+instrumented to emit it.
+
+Consequently the strongest speed statement this protocol can support is a
+paired per-target planning-time comparison restricted to the targets a given
+pair of tools both solve, under one named configuration, cohort, stock and
+budget. It cannot support an unconditional "fastest" claim, because a tool
+that solves few targets is only timed on the easy ones it does solve — the
+2026-09 latency figure (−4,990 ms) was conditional on 32 of 690 targets.
+A whole-cohort speed ranking needs a matched latency protocol that this
+document does not yet define.
+
+### Methodology choices a competitor would attack
+
+Recorded in the manifest and stated in the report body, not defended in a
+footnote:
+
+1. **Stock definition.** RENKIN's shared stock is its own frozen identity set.
+   Converting it into each tool's native representation changes what "in stock"
+   means per tool; the Arm N default-stock run exists so the comparison does not
+   rest on that conversion alone.
+2. **Template and model asymmetry.** The arms do not share a reaction model.
+   This is an end-to-end user-reproducible comparison, not an engine comparison.
+3. **Timeout.** A 31 s cap favours whichever tool front-loads cheap routes.
+   The cap, the grace period and the timeout counts per arm are all reported.
+4. **Thread count and resource ceiling.** The 2026-09 run enforced 8 CPU /
+   6 GiB inside Docker with networking disabled. Any re-run on different
+   hardware is a new baseline, not a continuation, and the enforcement method
+   must be recorded.
+5. **Who configured the competitor.** Each competitor arm uses a documented,
+   publicly obtainable configuration fixed before the run, and the report links
+   the exact recipe so a third party can dispute it.

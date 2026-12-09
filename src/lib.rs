@@ -41,6 +41,8 @@ pub mod wasm_limits;
 
 #[cfg(feature = "python")]
 pub mod python;
+#[cfg(feature = "python")]
+pub mod python_retro;
 
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;

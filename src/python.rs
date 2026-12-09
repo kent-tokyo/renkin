@@ -307,7 +307,7 @@ fn comma_separated(value: &str) -> Vec<String> {
 ///     routes = json.loads(renkin.find_routes("CC(=O)Oc1ccccc1C(=O)O", depth=3))
 ///     print(routes["routes_found"])
 #[pyfunction]
-#[pyo3(name = "find_routes", signature = (target, depth=5, max_routes=5, beam_width=0, building_blocks=None, avoid_elements="", require_elements="", verbose=false, bb_prices_path=None, templates_path=None, template_metadata_path=None, reranker_model_path=None, reranker_freq_table_path=None, top_templates=None, search_mode="standard", coverage_templates_path=None, coverage_timeout_seconds=None, coverage_beam_width=None, search_diagnostics=false, spectator_bond_policy="off", element_accounting_policy="off", beam_diversity_policy="off", beam_diversity_slots=0, avoid_building_blocks="", require_building_blocks="", max_route_cost=None, min_confidence=None, min_success_probability=None, require_reaction_families="", avoid_reaction_families="", prefer_reaction_families="", max_steps=None, candidate_trace_limit=None, time_limit_seconds=None, exclude_target_from_stock=false, cluster=false, n_clusters=None, max_clusters=5, max_expansions=None, first_route_stats=false, banned_molecules=None, route_diversity=false, diversity_radius=0.999, max_branching=None, small_molecule_terminal=None, max_tree_size=None, priority_templates=None, search_stats=false))]
+#[pyo3(name = "find_routes", signature = (target, depth=5, max_routes=5, beam_width=0, building_blocks=None, avoid_elements="", require_elements="", verbose=false, bb_prices_path=None, templates_path=None, template_metadata_path=None, reranker_model_path=None, reranker_freq_table_path=None, top_templates=None, search_mode="standard", coverage_templates_path=None, coverage_timeout_seconds=None, coverage_beam_width=None, search_diagnostics=false, spectator_bond_policy="off", element_accounting_policy="off", beam_diversity_policy="off", beam_diversity_slots=0, avoid_building_blocks="", require_building_blocks="", max_route_cost=None, min_confidence=None, min_success_probability=None, require_reaction_families="", avoid_reaction_families="", prefer_reaction_families="", max_steps=None, candidate_trace_limit=None, time_limit_seconds=None, exclude_target_from_stock=false, cluster=false, n_clusters=None, max_clusters=5, max_expansions=None, first_route_stats=false, banned_molecules=None, route_diversity=false, diversity_radius=0.999, max_branching=None, small_molecule_terminal=None, max_tree_size=None, priority_templates=None, search_stats=false, retro_generator=None, retro_generator_slots=0, retro_generator_id="python-callable", retro_generator_version="unversioned", retro_generator_sha256=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn find_routes_py(
     target: &str,
@@ -358,6 +358,11 @@ pub fn find_routes_py(
     max_tree_size: Option<u64>,
     priority_templates: Option<Vec<String>>,
     search_stats: bool,
+    retro_generator: Option<Py<PyAny>>,
+    retro_generator_slots: usize,
+    retro_generator_id: &str,
+    retro_generator_version: &str,
+    retro_generator_sha256: Option<String>,
 ) -> PyResult<String> {
     let search_started = std::time::Instant::now();
     if max_tree_size == Some(0) {
@@ -587,6 +592,40 @@ pub fn find_routes_py(
                 None
             }
         };
+    // Issue #296 item 5: a single-step model supplied from Python. The
+    // search path is the same staged retry the CLI uses for a file-backed
+    // generator (native rules first; the model is consulted only when they
+    // find nothing), so a model can be swapped without the rest of the run
+    // changing.
+    if retro_generator.is_none() && retro_generator_slots != 0 {
+        return Err(PyValueError::new_err(
+            "retro_generator_slots requires retro_generator",
+        ));
+    }
+    if retro_generator.is_some() && search_mode != "standard" {
+        return Err(PyValueError::new_err(
+            "retro_generator requires search_mode=\"standard\"",
+        ));
+    }
+    if retro_generator_id.trim().is_empty() || retro_generator_version.trim().is_empty() {
+        return Err(PyValueError::new_err(
+            "retro_generator_id and retro_generator_version must not be blank: a proposal's \
+             provenance has to say which model produced it",
+        ));
+    }
+    let retro_generator: Option<std::sync::Arc<dyn crate::retro_generator::RetroGenerator>> =
+        retro_generator.map(|callable| {
+            let identity = crate::python_retro::PyGeneratorIdentity {
+                generator_id: retro_generator_id.to_owned(),
+                generator_version: retro_generator_version.to_owned(),
+                artifact_sha256: retro_generator_sha256
+                    .unwrap_or_else(|| "unpinned:python-callable".to_owned()),
+            };
+            std::sync::Arc::new(crate::python_retro::PyRetroGenerator::new(
+                callable, identity,
+            )) as std::sync::Arc<dyn crate::retro_generator::RetroGenerator>
+        });
+
     let config = SearchConfig {
         max_depth: depth,
         max_routes,
@@ -608,6 +647,8 @@ pub fn find_routes_py(
         max_branching,
         max_tree_size,
         priority_templates: priority_set.clone().map(std::sync::Arc::new),
+        retro_generator,
+        retro_generator_slots,
         // Issue #296: route eligibility is enforced by the search at its
         // acceptance boundary, so a rejected complete route is replaced by
         // continued search rather than reducing the returned set. The
@@ -682,11 +723,21 @@ pub fn find_routes_py(
             }
             None => crate::search::SearchControl::unlimited(),
         };
-        let result =
-            crate::search::find_routes_with_control(target, &env, &rules, &config, &control)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        standard_termination = Some(result.termination);
-        (result.routes, result.stats, None)
+        if config.retro_generator.is_some() {
+            let result = crate::search::find_routes_with_retro_generator_retry(
+                target, &env, &rules, &config, &control,
+            )
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            standard_termination = Some(result.selected.termination);
+            let selected = result.selected;
+            (selected.routes, selected.stats, None)
+        } else {
+            let result =
+                crate::search::find_routes_with_control(target, &env, &rules, &config, &control)
+                    .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            standard_termination = Some(result.termination);
+            (result.routes, result.stats, None)
+        }
     };
 
     // Backstop for the clauses the search already enforced (issue #296):

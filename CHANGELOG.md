@@ -10,6 +10,17 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Guidance on `--beam-width` / `beam_width`, measured rather than asserted
+  (Issue #296, item 4). The unbounded default (`0` = unlimited A\*) turns out
+  to cost 64x the frontier expansions and 11x the wall time of
+  `--beam-width 100` while returning the same routes for the same targets --
+  on 100 USPTO targets both solve the *same twelve*, and tripling the
+  unlimited run's budget adds none. The CLI usage text and
+  [the Python API guide](docs/api/python.md#choosing-a-beam-width) now say so
+  and point at `--search-profile balanced`, which already sets a beam of 100.
+  The default itself is unchanged: flipping it would change the routes every
+  existing caller gets.
+
 - `renkin.validate_templates(path)` and a documented end-to-end path for
   bringing your own rules and your own single-step model (Issue #296 item 5).
   `renkin doctor templates` has validated a rule-set file since Issue #100,

@@ -51,7 +51,7 @@ or yield predictions.
 
 | Group | Key arguments | Meaning |
 | --- | --- | --- |
-| Search | `depth`, `max_routes`, `beam_width` | Bound retrosynthetic exploration; `beam_width=0` leaves it unbounded by beam pruning. |
+| Search | `depth`, `max_routes`, `beam_width` | Bound retrosynthetic exploration; `beam_width=0` leaves it unbounded by beam pruning. Prefer a bounded beam -- see [Choosing a beam width](#choosing-a-beam-width). |
 | Stock | `building_blocks`, `avoid_elements`, `require_elements`, `bb_prices_path` | Supply explicit stock or filter/rank leaves. With no `building_blocks`, the extension loads `data/building_blocks.smi` when available, otherwise the compiled fallback. |
 | Templates | `templates_path`, `template_metadata_path`, `top_templates` | Add extracted templates and optional evidence; metadata is validated before search. |
 | Ordering | `reranker_model_path`, `reranker_freq_table_path` | Reorder candidates only. The candidate set is not silently replaced. |
@@ -134,6 +134,34 @@ mapping is evidence, and unpinned mapping does not belong in audit output.
 `retro_generator` requires `search_mode="standard"`. See
 [Bring Your Own Rules and Model](../guides/custom-rules-and-models.md) for the
 full path from a reaction dataset to a planning run.
+
+## Choosing a beam width
+
+`beam_width=0` is the historical default and means unlimited A\*. It is almost
+never the right choice. Measured on the first 100 targets of
+`data/comparison/sample_full_sorted.jsonl` at `depth=5` with a 10-second limit:
+
+| Setting | Targets solved | Frontier expansions | Distinct molecules expanded | Wall time |
+| --- | ---: | ---: | ---: | ---: |
+| `beam_width=0` (unlimited A\*) | 12 | 1,034,655 | 26,483 | 138 s |
+| `beam_width=100` | 12 | 16,156 | 5,139 | 12.6 s |
+
+The solved targets are the *same twelve*, not merely the same count, and
+raising the unlimited run's budget threefold adds none. Unlimited A\* spends
+97% of its expansions revisiting molecules it has already expanded, in
+different frontier combinations; a bounded beam discards those combinations
+and loses nothing here.
+
+Use `beam_width=100` as a starting point, or let a profile choose:
+`--search-profile balanced` on the CLI already sets a beam of 100. The
+default is left unbounded only because changing it would change the routes
+every existing caller gets.
+
+`search_stats` lets you check this for your own targets: `nodes_expanded`
+divided by `retro_cache_misses` is how many frontier states the search
+visited per distinct molecule it learned about. Near 1 means there is
+nothing for a beam to discard; a large ratio means most of the budget is
+going to recombination.
 
 ## Building blocks
 

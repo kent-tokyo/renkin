@@ -1637,7 +1637,11 @@ pub fn reaction_family_for_rule(rule: &str) -> Option<&'static str> {
 /// extracted. (`RetroRule::template_id`'s `rule:`/`smirks-sha256:` prefix is
 /// also a reliable discriminator now, but this function's name-prefix check
 /// is kept as-is to avoid changing existing tagging behavior.)
-pub(crate) fn is_extracted_template(rule: &str) -> bool {
+///
+/// `pub` (not `pub(crate)`) because the `renkin` binary needs the same
+/// discriminator to warn, at template-load time, that extracted templates
+/// are about to be applied with the ring-context guard disabled (Issue #72).
+pub fn is_extracted_template(rule: &str) -> bool {
     rule.starts_with("extracted_")
 }
 

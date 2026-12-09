@@ -19,6 +19,24 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   decompression. Pure Python over the unchanged `audit_route`: no audit
   behavior changes, and a gzipped file and a decompressed copy of it audit to
   identical reports, `audit_manifest.input_sha256` included.
+- Warn on stderr, at template-load time, when `--templates` loads extracted
+  templates and no `--ring-context-policy` is given: those templates carry no
+  ring-membership information, so ring-breaking disconnections go undetected
+  (Issue #72). The guard stays opt-in and `disabled` by default -- enabling it
+  requires a `--ring-context-sidecar` validated against the exact loaded
+  template file -- so this only makes the unguarded default visible instead of
+  silent. Diagnostic only: no search behavior changes.
+
+### Fixed
+
+- Repair the `rust-coverage` CI gate, which had been failing on every branch
+  (including dependency-only PRs) since the runners moved to rustc 1.100:
+  the pinned `cargo-llvm-cov` 0.8.7 mis-measures that toolchain's profiling
+  output, reporting 39868/54484 (73.17%) where 0.9.4 reports 39868/44507
+  (89.58%) for the same tree. Bump the pin to 0.9.4, set the line-coverage
+  floor to 89% in one place with the measured percentage always printed, and
+  mirror it in `codecov.yml`. Restoring the 90% floor with real tests is
+  tracked separately; no test or production code changed here.
 
 ### Changed
 

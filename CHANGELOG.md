@@ -10,6 +10,21 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A single-step retrosynthesis model can now be supplied from Python:
+  `renkin.find_routes(..., retro_generator=callable)` (Issue #296, item 5).
+  Until now the only way to plug in a model was a Rust build or a pre-computed
+  artifact, which was the largest gap against planners whose model is a
+  swappable Python object. The callable is invoked as
+  `(target, depth, max_proposals)` and may return precursor sequences or
+  dicts with `precursors`/`confidence`. It goes through the existing
+  `RetroGenerator` boundary, so the native rules run first and the model is
+  asked only about targets they leave unsolved, proposals are validated as
+  chemistry before becoming steps, and each step carries the declared
+  `retro_generator_id`/`retro_generator_version` provenance (an unpinned
+  artifact is recorded as `unpinned:python-callable` rather than left blank).
+  The boundary is fail-closed: a callable that raises or returns the wrong
+  shape abstains, and the run falls back to the rules alone.
+
 - `--search-strategy a-star|beam` and `search_stats.strategy` (Issue #296,
   item 4, step 2). The strategy a run used was derivable only from
   `--beam-width`, and nothing reported it, so a script that meant to run a

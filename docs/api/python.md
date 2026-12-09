@@ -68,6 +68,49 @@ The opt-in `spectator_bond_policy` and `element_accounting_policy` values are
 `"off"`, `"diagnostics_only"`, or `"active"`; use `beam_diversity_slots`
 only with that policy. Invalid combinations raise `ValueError` before search.
 
+## A single-step model written in Python
+
+`retro_generator` takes any callable, so a trained single-step model can
+propose disconnections without a Rust build:
+
+```python
+def model(target, depth, max_proposals):
+    """Return up to max_proposals disconnections of target."""
+    return [
+        {"precursors": ["Oc1ccccc1", "c1ccccc1"], "confidence": 0.81},
+        ["CCO", "OC(=O)c1ccccc1"],  # a bare sequence is also accepted
+    ]
+
+result = json.loads(
+    renkin.find_routes("c1ccc2c(c1)oc1ccccc12", depth=2, retro_generator=model)
+)
+```
+
+The model is consulted through the same staged retry a file-backed generator
+uses: the native rules run first, and the model is asked only for targets they
+leave unsolved. So adding a model cannot change a route the rules already
+found.
+
+| Argument | Meaning |
+| --- | --- |
+| `retro_generator` | The callable, invoked as `(target, depth, max_proposals)`. |
+| `retro_generator_slots` | Beam slots reserved for its proposals. Requires `retro_generator`. |
+| `retro_generator_id`, `retro_generator_version` | Provenance recorded on every step the model produced. Neither may be blank. |
+| `retro_generator_sha256` | Hash of the model artifact. Without it the recorded value is `unpinned:python-callable`, which says plainly that the audit trail cannot prove which weights ran. |
+
+Each accepted proposal becomes a step with `rule: "direct_generator"` and a
+`template_id` of `generator:<id>:<rank>:<target>`. Proposals are validated as
+chemistry (atom accounting included) before they can become steps, exactly as
+a rule-derived candidate is.
+
+The boundary is fail-closed. If the callable raises, returns something that is
+not a sequence of precursor sequences, or returns blank precursors, it is
+treated as an abstention and the search proceeds on the native rules alone; a
+warning goes to stderr. A bare string is rejected rather than read
+character-by-character. Atom mapping is not accepted over this boundary --
+mapping is evidence, and unpinned mapping does not belong in audit output.
+`retro_generator` requires `search_mode="standard"`.
+
 ## Building blocks
 
 Pass `building_blocks` for an in-memory stock that is independent of the

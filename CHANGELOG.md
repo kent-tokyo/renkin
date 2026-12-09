@@ -8,6 +8,17 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `--format explain` now prints template-level `condition_candidates` and
+  `reported_yields` from a `schema_version: 1` evidence sidecar, each with its
+  cited references. Previously only substrate examples and warnings were
+  shown (#41).
+- `--format html` and `renkin report` show each step's reaction family,
+  rule-author default conditions, curated conditions, reported yields,
+  examples, warnings, and references, labelled by provenance. A saved JSON
+  result keeps this information when rendered (#41).
+
 ### Changed
 
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`

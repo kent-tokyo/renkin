@@ -209,7 +209,7 @@ fn format_range(r: &FloatRange, unit: &str) -> String {
 }
 
 /// Single-line, chemist-readable summary of a curated condition set.
-fn format_condition_candidate(c: &ConditionCandidate) -> String {
+pub(crate) fn format_condition_candidate(c: &ConditionCandidate) -> String {
     let mut parts: Vec<String> = Vec::new();
     parts.extend(c.catalysts.iter().cloned());
     parts.extend(c.reagents.iter().cloned());
@@ -246,7 +246,7 @@ fn format_yield_basis(b: YieldBasis) -> &'static str {
 }
 
 /// Formats a reported yield as `"78% isolated"` or `"72–81% isolated"`.
-fn format_reported_yield(y: &ReportedYield) -> String {
+pub(crate) fn format_reported_yield(y: &ReportedYield) -> String {
     let pct = match &y.percentage {
         YieldPercentage::Single(p) => format!("{}%", trim_float(*p)),
         YieldPercentage::Range(r) => format!("{}–{}%", trim_float(r.min), trim_float(r.max)),
@@ -263,11 +263,11 @@ fn format_reference_kind(k: ReferenceKind) -> &'static str {
     }
 }
 
-fn format_reference(r: &EvidenceReference) -> String {
+pub(crate) fn format_reference(r: &EvidenceReference) -> String {
     format!("{} {}", format_reference_kind(r.kind), r.identifier)
 }
 
-fn format_warning_severity(s: WarningSeverity) -> &'static str {
+pub(crate) fn format_warning_severity(s: WarningSeverity) -> &'static str {
     match s {
         WarningSeverity::Info => "info",
         WarningSeverity::Low => "low",
@@ -310,6 +310,31 @@ fn render_step_evidence(out: &mut String, step: &ReactionStep) {
     let Some(evidence) = &step.evidence else {
         return;
     };
+
+    // Template-level curated evidence (schema_version 1 sidecars): applies to
+    // every use of this template, so it is labelled as precedent, never as a
+    // prediction for this substrate.
+    if !evidence.condition_candidates.is_empty() || !evidence.reported_yields.is_empty() {
+        out.push_str("    Template-level evidence (curated precedent; not a prediction):\n");
+        for c in &evidence.condition_candidates {
+            out.push_str(&format!(
+                "      Conditions: {}\n",
+                format_condition_candidate(c)
+            ));
+            for r in resolve_references(&c.reference_ids, &evidence.references) {
+                out.push_str(&format!("        Reference: {}\n", format_reference(r)));
+            }
+        }
+        for y in &evidence.reported_yields {
+            out.push_str(&format!(
+                "      Reported yield: {}\n",
+                format_reported_yield(y)
+            ));
+            for r in resolve_references(&y.reference_ids, &evidence.references) {
+                out.push_str(&format!("        Reference: {}\n", format_reference(r)));
+            }
+        }
+    }
 
     if !evidence.examples.is_empty() {
         out.push_str("    Evidence:\n");
@@ -729,6 +754,47 @@ mod tests {
         assert!(out.contains("Catalyst/reagent: H2SO4"));
         assert!(out.contains("Solvent: toluene"));
         assert!(out.contains("Temperature: reflux"));
+    }
+
+    #[test]
+    fn template_level_conditions_and_yield_render_with_references() {
+        // Issue #41: schema_version 1 sidecars carry template-level
+        // condition_candidates/reported_yields; explain output used to drop them.
+        let mut step = base_step();
+        let mut ev = step_evidence(vec![sample_reference()], vec![], vec![], 0);
+        ev.condition_candidates.push(ConditionCandidate {
+            catalysts: vec!["Pd(PPh3)4".to_string()],
+            reagents: vec![],
+            bases: vec!["K2CO3".to_string()],
+            solvents: vec!["EtOH".to_string(), "water".to_string()],
+            temperature_c: Some(FloatRange {
+                min: 80.0,
+                max: 80.0,
+            }),
+            time_hours: None,
+            atmosphere: None,
+            notes: None,
+            source: MetadataSource::Literature,
+            scope: EvidenceScope::Template,
+            reference_ids: vec!["ref-1".to_string()],
+        });
+        ev.reported_yields.push(ReportedYield {
+            percentage: YieldPercentage::Range(FloatRange {
+                min: 72.0,
+                max: 81.0,
+            }),
+            basis: YieldBasis::Isolated,
+            source: MetadataSource::Literature,
+            scope: EvidenceScope::Template,
+            reference_ids: vec!["ref-1".to_string()],
+        });
+        step.evidence = Some(ev);
+        let route = base_route(vec![step], 0.9);
+        let out = explain_route(&route, "CC(=O)Oc1ccccc1C(=O)O", 1);
+        assert!(out.contains("Template-level evidence (curated precedent; not a prediction):"));
+        assert!(out.contains("Conditions: Pd(PPh3)4, K2CO3, EtOH/water, 80°C"));
+        assert!(out.contains("Reported yield: 72–81% isolated"));
+        assert_eq!(out.matches("Reference: DOI 10.xxxx/example").count(), 2);
     }
 
     #[test]

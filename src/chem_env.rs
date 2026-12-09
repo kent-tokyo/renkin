@@ -212,15 +212,26 @@ pub struct ChemEnv {
 }
 
 impl ChemEnv {
+    /// Load a stock from a `.smi` text file or a compiled `.rstock` snapshot.
+    ///
+    /// Issue #86: a realistic vendor catalog is hundreds of megabytes of
+    /// `.smi` (AiZynthFinder's default public ZINC stock is 17,422,831
+    /// compounds), so the text form is no longer read into memory. The `.smi`
+    /// path streams line by line under
+    /// [`crate::io_limits::MAX_STOCK_FILE_BYTES`], leaving the identity hash
+    /// set as the only structure that grows with the catalog, instead of
+    /// paying for the file bytes plus a UTF-8 copy of them on top of it.
     pub fn load(path: &str) -> Result<Self> {
-        let bytes = crate::io_limits::read_bounded_bytes_file(path, "building blocks")
-            .with_context(|| format!("Failed to read building blocks from {path}"))?;
         let compiled_extension = std::path::Path::new(path)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("rstock"));
-        if compiled_extension
-            || bytes.starts_with(crate::compiled_stock::COMPILED_STOCK_MAGIC.as_bytes())
-        {
+        if compiled_extension || crate::compiled_stock::file_starts_with_magic(path)? {
+            let bytes = crate::io_limits::read_bounded_bytes_path_with_limit(
+                path,
+                "compiled building blocks",
+                crate::io_limits::MAX_COMPILED_STOCK_BYTES,
+            )
+            .with_context(|| format!("Failed to read building blocks from {path}"))?;
             let decoded = crate::compiled_stock::decode_compiled_stock(&bytes)
                 .with_context(|| format!("Failed to load compiled building blocks from {path}"))?;
             // Release the file buffer before allocating the hash table. The
@@ -229,14 +240,47 @@ impl ChemEnv {
             drop(bytes);
             return Ok(Self::from_canonical_smiles(decoded.canonical_smiles));
         }
-        let content = String::from_utf8(bytes)
-            .with_context(|| format!("building blocks {path} is not valid UTF-8"))?;
-        let smiles_iter = content
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|line| line.split_whitespace().next().map(str::to_owned));
-        Ok(Self::from_smiles_iter(smiles_iter))
+        let reader = crate::io_limits::open_bounded_reader_with_limit(
+            path,
+            "building blocks",
+            crate::io_limits::MAX_STOCK_FILE_BYTES,
+        )
+        .with_context(|| format!("Failed to read building blocks from {path}"))?;
+        Self::from_smi_reader(reader, path)
+    }
+
+    /// Streaming half of [`ChemEnv::load`]'s `.smi` path. Each line is read
+    /// under the shared line cap and dropped once its identity is interned,
+    /// so peak memory tracks the stock's unique identities, not the file.
+    /// Row-level behaviour is unchanged: blank and `#` lines are skipped, the
+    /// first whitespace-separated token is the SMILES, and an unparseable row
+    /// is skipped (`stock_import` is the path that accounts for rejections).
+    fn from_smi_reader(mut reader: impl std::io::BufRead, path: &str) -> Result<Self> {
+        let mut canon_set: FxHashSet<String> = FxHashSet::default();
+        let mut bb_count = 0usize;
+        while let Some(line) =
+            crate::io_limits::read_bounded_line(&mut reader, "building blocks line")
+                .with_context(|| format!("building blocks {path} could not be read"))?
+        {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some(smiles) = line.split_whitespace().next() else {
+                continue;
+            };
+            let Ok(canon) = canonical_stock_identity_from_smiles(smiles) else {
+                continue;
+            };
+            if canon_set.insert(canon) {
+                bb_count += 1;
+            }
+        }
+        Ok(Self {
+            canon_set,
+            bb_count,
+            small_molecule_terminal: None,
+        })
     }
 
     pub fn in_memory(smiles_list: &[&str]) -> Self {
@@ -4140,12 +4184,43 @@ mod tests {
 
     use super::*;
 
+    /// Issue #86: a stock larger than the shared 64 MiB text cap is exactly
+    /// the case this loader has to serve, so the cap it is held to must be
+    /// the stock-specific one and nothing smaller.
+    #[test]
+    fn load_accepts_a_stock_larger_than_the_shared_text_file_cap() {
+        const {
+            assert!(crate::io_limits::MAX_STOCK_FILE_BYTES > crate::io_limits::MAX_TEXT_FILE_BYTES);
+        }
+        // Its own directory: `tempfile_dir()` is shared per process and other
+        // tests remove it, which would race this one.
+        let directory = std::env::temp_dir().join(format!(
+            "renkin-chem-env-large-stock-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&directory).expect("create stock fixture directory");
+        let path = directory.join("stock.smi");
+        // One real entry, then padding comment lines past the old cap. Written
+        // as comments so the test exercises the reader's bound, not chemistry.
+        let mut content = String::from("CCO\n");
+        let filler = format!("#{}\n", "x".repeat(1023));
+        while content.len() as u64 <= crate::io_limits::MAX_TEXT_FILE_BYTES {
+            content.push_str(&filler);
+        }
+        std::fs::write(&path, &content).expect("write oversized stock fixture");
+        let result = ChemEnv::load(path.to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&directory);
+        let env = result.expect("a stock past the shared text cap must still load");
+        assert_eq!(env.bb_count(), 1);
+    }
+
     #[test]
     fn load_rejects_oversized_building_block_file() {
         let path =
             std::env::temp_dir().join(format!("renkin-chem-env-oversized-{}", std::process::id()));
         let file = std::fs::File::create(&path).expect("create sparse stock file");
-        file.set_len(crate::io_limits::MAX_TEXT_FILE_BYTES + 1)
+        file.set_len(crate::io_limits::MAX_STOCK_FILE_BYTES + 1)
             .expect("grow sparse stock file");
         let result = ChemEnv::load(path.to_str().unwrap());
         let _ = std::fs::remove_file(&path);

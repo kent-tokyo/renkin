@@ -10,6 +10,23 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Stream `.smi` stock files in `ChemEnv::load` and give stocks their own size
+  caps, so a realistic vendor catalog can be loaded at all (Issue #86). The
+  loader used to read the whole file plus a UTF-8 copy of it into memory under
+  the shared 64 MiB text cap, which rejected anything past roughly 4M rows: a
+  5M-row, 80 MB stock failed with `resource_exhausted` in 0.1 s and now loads
+  in 58 s at 420 MiB peak. Where the old path did work it now costs less: a
+  1M-row, 41 MB stock went from 37.7 s / 178 MiB to 34.4 s / 141 MiB. New caps
+  are `MAX_STOCK_FILE_BYTES` (2 GiB, streamed, shared with the importer) and
+  `MAX_COMPILED_STOCK_BYTES` (1 GiB, read whole because the decoder verifies
+  hashes over the full payload); `MAX_STOCK_DATA_ROWS` goes from 1.1M to 20M to
+  clear the 17,422,831-compound ZINC catalog #86 tracks. Row-level behaviour,
+  the normalization contract and stock identity are unchanged. Measurements,
+  the extrapolation to 17.4M compounds and its caveats are in
+  `data/compiled_stock/findings.md`.
+
+### Changed
+
 - Default the ring-context guard to `conservative` when the loaded
   `--templates` content is the corpus the built-in sidecar was generated from
   (Issue #72). Extracted templates carry no ring-membership information, so

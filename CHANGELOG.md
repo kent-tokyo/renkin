@@ -20,6 +20,12 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Official wheels for Linux riscv64 (manylinux_2_31), musllinux x86_64/aarch64,
   and macOS x86_64.
 
+### Security
+
+- Update `serde_json` to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and
+  `rustix` to 1.1.6 (RUSTSEC-2026-0486); replace yanked `serde` 1.0.229 and
+  `pin-project-lite` 0.2.17 in `Cargo.lock`.
+
 ### Fixed
 
 - A panic inside an MCP request handler now returns a `-32603` internal error

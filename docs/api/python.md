@@ -68,6 +68,28 @@ The opt-in `spectator_bond_policy` and `element_accounting_policy` values are
 `"off"`, `"diagnostics_only"`, or `"active"`; use `beam_diversity_slots`
 only with that policy. Invalid combinations raise `ValueError` before search.
 
+## Validate a rule set before planning with it
+
+```python
+report = json.loads(renkin.validate_templates("data/templates_mine.smi"))
+if report["overall"] == "fail":
+    raise SystemExit(report["checks"])
+```
+
+`overall` is `"pass"`, `"warn"` or `"fail"`, and `checks` carries the four
+named checks `renkin doctor templates` runs: the file's `sha256`, whether its
+`source_header` pins a dataset revision, `load_success` (how many raw lines
+became usable rules, with rejections counted rather than dropped), and
+`concrete_application` (how many loaded rules can be applied to a concrete
+molecule). `fail` means the file is unusable as a rule set; `warn` means it
+will plan but something is worth knowing. An unreadable or oversized file
+raises `ValueError`.
+
+This is the same report the CLI prints, computed by the same code, so a
+pipeline and the CLI cannot disagree about a file. See
+[Bring Your Own Rules and Model](../guides/custom-rules-and-models.md) for
+the extraction-to-planning path.
+
 ## A single-step model written in Python
 
 `retro_generator` takes any callable, so a trained single-step model can
@@ -109,7 +131,9 @@ treated as an abstention and the search proceeds on the native rules alone; a
 warning goes to stderr. A bare string is rejected rather than read
 character-by-character. Atom mapping is not accepted over this boundary --
 mapping is evidence, and unpinned mapping does not belong in audit output.
-`retro_generator` requires `search_mode="standard"`.
+`retro_generator` requires `search_mode="standard"`. See
+[Bring Your Own Rules and Model](../guides/custom-rules-and-models.md) for the
+full path from a reaction dataset to a planning run.
 
 ## Building blocks
 

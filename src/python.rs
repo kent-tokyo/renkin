@@ -1219,6 +1219,43 @@ pub fn validate_forward_py(
     serde_json::to_string(&results).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+/// Validate a rule-set file before planning with it (Issue #296 item 5).
+///
+/// ``templates_path`` is the same file ``find_routes(templates_path=...)``
+/// takes. Checking it first answers what a planning run cannot: how many
+/// of its lines load as usable rules, what generation provenance it
+/// records, and how many loaded rules are concretely applicable. This is
+/// the exact report ``renkin doctor templates`` prints, so a training or
+/// extraction pipeline and the CLI can never disagree about a file.
+///
+/// Args:
+///     templates_path: Path to a template file (one SMIRKS per line,
+///         ``#`` comments allowed).
+///
+/// Returns:
+///     A JSON string with ``templates_path``, ``overall``
+///     (``pass``/``warn``/``fail``) and ``checks``, each check carrying
+///     ``name``, ``severity`` and ``message``.
+///
+/// Raises:
+///     ValueError: the file cannot be read or exceeds the I/O bound. A
+///         file that reads but is unusable as a rule set is reported as
+///         a failing *check* instead, so the detail is never lost.
+///
+/// Example::
+///
+///     import json, renkin
+///     report = json.loads(renkin.validate_templates("data/templates_extracted.smi"))
+///     if report["overall"] == "fail":
+///         raise SystemExit(report["checks"])
+#[pyfunction]
+#[pyo3(name = "validate_templates", signature = (templates_path))]
+pub fn validate_templates_py(templates_path: &str) -> PyResult<String> {
+    let report = crate::template_doctor::build_template_doctor_report(templates_path)
+        .map_err(|e| PyValueError::new_err(format!("{e:#}")))?;
+    serde_json::to_string(&report).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 /// Audit an already-completed retrosynthesis route (RENKIN or AiZynthFinder
 /// export) for structural integrity, stock coverage, element accounting,
 /// and forward-reaction reproducibility -- the first Python binding for
@@ -1303,6 +1340,7 @@ pub fn renkin(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(predict_forward_py, m)?)?;
     m.add_function(wrap_pyfunction!(validate_forward_py, m)?)?;
     m.add_function(wrap_pyfunction!(audit_route_py, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_templates_py, m)?)?;
     m.add_function(wrap_pyfunction!(expand_py, m)?)?;
     #[cfg(feature = "depict")]
     m.add_function(wrap_pyfunction!(routes_html_py, m)?)?;

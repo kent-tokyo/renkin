@@ -175,3 +175,45 @@ fn malformed_json_does_not_echo_input_and_next_frame_survives() {
     let serialized_error = responses[0].to_string();
     assert!(!serialized_error.contains(secret_like_input));
 }
+
+#[test]
+fn version_flag_prints_version_and_exits_without_reading_stdin() {
+    let output = Command::new(env!("CARGO_BIN_EXE_renkin-mcp"))
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .expect("renkin-mcp --version must run");
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with(&format!("renkin-mcp {}\n", env!("CARGO_PKG_VERSION"))));
+    assert!(stdout.contains("2024-11-05"));
+    assert!(stdout.contains("2026-07-28"));
+}
+
+#[test]
+fn unknown_argument_fails_fast_with_usage_error() {
+    let output = Command::new(env!("CARGO_BIN_EXE_renkin-mcp"))
+        .arg("--bogus")
+        .stdin(Stdio::null())
+        .output()
+        .expect("renkin-mcp must run");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn newer_initialize_revision_is_echoed_and_ping_works_over_stdio() {
+    let responses = run_mcp(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}\n\
+         {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}\n",
+    );
+    assert_eq!(responses.len(), 4);
+    assert_eq!(responses[0]["id"], 1);
+    assert_eq!(responses[0]["result"], serde_json::json!({}));
+    assert_eq!(responses[1]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(responses[2]["result"], serde_json::json!({}));
+    assert!(responses[3]["result"]["tools"].is_array());
+}

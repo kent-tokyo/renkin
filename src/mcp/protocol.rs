@@ -10,6 +10,31 @@ use serde_json::{Value, json};
 pub const LEGACY_PROTOCOL_VERSION: &str = "2024-11-05";
 pub const MODERN_PROTOCOL_VERSION: &str = "2026-07-28";
 
+/// Protocol revisions that use the `initialize` handshake and that this
+/// server's tools-only surface is wire-compatible with, oldest first. The
+/// tools-only subset (`initialize`, `tools/list`, `tools/call`, `ping`) did
+/// not change shape across these revisions, so negotiating any of them is
+/// honest. The last entry is what an unknown request is answered with, as
+/// the handshake rules require ("respond with the latest version supported").
+pub const INITIALIZE_PROTOCOL_VERSIONS: &[&str] = &[
+    LEGACY_PROTOCOL_VERSION,
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+];
+
+/// Picks the protocol version to answer an `initialize` request with: the
+/// client's requested version when supported, otherwise the latest
+/// initialize-era version this server speaks.
+pub fn negotiate_initialize_version(params: &Value) -> &'static str {
+    let requested = params.get("protocolVersion").and_then(Value::as_str);
+    INITIALIZE_PROTOCOL_VERSIONS
+        .iter()
+        .copied()
+        .find(|v| Some(*v) == requested)
+        .unwrap_or(INITIALIZE_PROTOCOL_VERSIONS[INITIALIZE_PROTOCOL_VERSIONS.len() - 1])
+}
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Which era a stdio connection has been pinned to, decided by the first
@@ -51,6 +76,13 @@ impl McpServer {
         let method = msg.method.as_str();
         let params = &msg.params;
 
+        // `ping` is a liveness check defined by every MCP revision. It must
+        // be answered with an empty result in any state and must not pin the
+        // connection to an era.
+        if method == "ping" {
+            return Some(jsonrpc::result_response(id, json!({})));
+        }
+
         match self.era {
             Era::Unpinned => self.handle_unpinned(id, method, params),
             Era::Legacy => Some(self.handle_legacy(id, method, params)),
@@ -64,7 +96,7 @@ impl McpServer {
                 self.era = Era::Legacy;
                 Some(jsonrpc::result_response(
                     id,
-                    legacy_initialize_result(&self.server_info()),
+                    legacy_initialize_result(&self.server_info(), params),
                 ))
             }
             "server/discover" | "tools/list" | "tools/call" => {
@@ -112,7 +144,7 @@ impl McpServer {
     fn handle_legacy(&self, id: Value, method: &str, params: &Value) -> Value {
         match method {
             "initialize" => {
-                jsonrpc::result_response(id, legacy_initialize_result(&self.server_info()))
+                jsonrpc::result_response(id, legacy_initialize_result(&self.server_info(), params))
             }
             "tools/list" => jsonrpc::result_response(id, legacy_tools_list_result()),
             "tools/call" => {
@@ -182,9 +214,9 @@ impl McpServer {
     }
 }
 
-fn legacy_initialize_result(server_info: &Value) -> Value {
+fn legacy_initialize_result(server_info: &Value, params: &Value) -> Value {
     json!({
-        "protocolVersion": LEGACY_PROTOCOL_VERSION,
+        "protocolVersion": negotiate_initialize_version(params),
         "capabilities": {"tools": {}},
         "serverInfo": server_info,
     })
@@ -412,6 +444,54 @@ mod tests {
         assert!(resp["result"].get("resultType").is_none());
         assert!(resp["result"]["_meta"].is_null());
         assert!(resp["result"]["capabilities"].get("experimental").is_none());
+    }
+
+    #[test]
+    fn initialize_echoes_supported_newer_versions() {
+        for version in INITIALIZE_PROTOCOL_VERSIONS {
+            let mut s = McpServer::new();
+            let resp = s
+                .handle(&req(1, "initialize", json!({"protocolVersion": version})))
+                .unwrap();
+            assert_eq!(resp["result"]["protocolVersion"], *version);
+            assert_eq!(s.era, Era::Legacy);
+        }
+    }
+
+    #[test]
+    fn initialize_with_unknown_version_answers_latest_supported() {
+        let latest = *INITIALIZE_PROTOCOL_VERSIONS.last().unwrap();
+        for params in [
+            json!({"protocolVersion": "1999-01-01"}),
+            json!({}),
+            Value::Null,
+        ] {
+            let mut s = McpServer::new();
+            let resp = s.handle(&req(1, "initialize", params)).unwrap();
+            assert_eq!(resp["result"]["protocolVersion"], latest);
+        }
+    }
+
+    #[test]
+    fn ping_answers_empty_result_in_every_era_without_pinning() {
+        let mut s = McpServer::new();
+        let resp = s.handle(&req(1, "ping", Value::Null)).unwrap();
+        assert_eq!(resp["result"], json!({}));
+        assert_eq!(s.era, Era::Unpinned);
+
+        s.handle(&req(
+            2,
+            "initialize",
+            json!({"protocolVersion": "2024-11-05"}),
+        ));
+        let resp = s.handle(&req(3, "ping", Value::Null)).unwrap();
+        assert_eq!(resp["result"], json!({}));
+
+        let mut m = McpServer::new();
+        m.handle(&req(1, "server/discover", modern_meta()));
+        assert_eq!(m.era, Era::Modern);
+        let resp = m.handle(&req(2, "ping", Value::Null)).unwrap();
+        assert_eq!(resp["result"], json!({}));
     }
 
     #[test]

@@ -7,6 +7,7 @@
 use crate::mcp::{jsonrpc, protocol};
 use serde_json::Value;
 use std::io::{self, BufRead, Write};
+use std::panic::{self, AssertUnwindSafe};
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 
@@ -116,7 +117,10 @@ pub fn run() {
         }
 
         let response = match jsonrpc::parse(line) {
-            Ok(msg) => server.handle(&msg),
+            Ok(msg) => {
+                let id = msg.id.clone();
+                guard_panics(id, || server.handle(&msg))
+            }
             Err(error_response) => Some(error_response),
         };
         let Some(response) = response else {
@@ -129,6 +133,32 @@ pub fn run() {
             }
             eprintln!("renkin-mcp: failed to write response, shutting down: {e}");
             break;
+        }
+    }
+}
+
+/// Runs one request handler and converts a panic into a JSON-RPC
+/// `-32603` internal error, so one bad input can never take down a
+/// long-lived client session (MCP hosts typically mark a dead stdio server
+/// as disconnected until the user restarts it). The panic message itself is
+/// still printed to stderr by the default hook for diagnosis. A notification
+/// (`id: None`) that panics gets no response, as JSON-RPC requires.
+///
+/// The handler's state is only the era pin, which is set before any tool
+/// runs, so continuing after an unwind cannot observe a half-updated value.
+fn guard_panics(id: Option<Value>, handler: impl FnOnce() -> Option<Value>) -> Option<Value> {
+    match panic::catch_unwind(AssertUnwindSafe(handler)) {
+        Ok(response) => response,
+        Err(_) => {
+            eprintln!("renkin-mcp: request handler panicked; returning an internal error");
+            id.map(|id| {
+                jsonrpc::error_response(
+                    id,
+                    jsonrpc::INTERNAL_ERROR,
+                    "internal error: the request handler panicked; the server is still running",
+                    None,
+                )
+            })
         }
     }
 }
@@ -157,6 +187,27 @@ mod tests {
         assert_eq!(s.matches('\n').count(), 1);
         assert!(s.ends_with('\n'));
         assert!(s.contains("line1\\nline2"));
+    }
+
+    #[test]
+    fn panicking_handler_becomes_internal_error_with_request_id() {
+        let response = guard_panics(Some(serde_json::json!(7)), || panic!("boom")).unwrap();
+        assert_eq!(response["id"], 7);
+        assert_eq!(response["error"]["code"], jsonrpc::INTERNAL_ERROR);
+    }
+
+    #[test]
+    fn panicking_notification_handler_emits_nothing() {
+        assert!(guard_panics(None, || panic!("boom")).is_none());
+    }
+
+    #[test]
+    fn non_panicking_handler_response_passes_through() {
+        let ok = serde_json::json!({"ok": true});
+        assert_eq!(
+            guard_panics(Some(serde_json::json!(1)), || Some(ok.clone())),
+            Some(ok)
+        );
     }
 
     #[test]

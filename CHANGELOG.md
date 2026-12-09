@@ -8,6 +8,23 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `renkin-mcp` answers `ping` in every connection state, negotiates the
+  `initialize` revisions 2024-11-05, 2025-03-26, 2025-06-18, and 2025-11-25
+  (echoing a supported request, otherwise the latest), and supports
+  `--version` / `--help` for host install health checks.
+- Releases attach prebuilt `renkin` + `renkin-mcp` archives with SHA-256 sums
+  for Linux (static musl, x86_64/aarch64), macOS (arm64/x86_64), and Windows
+  (x86_64), with `cargo binstall` metadata.
+- Official wheels for Linux riscv64 (manylinux_2_31), musllinux x86_64/aarch64,
+  and macOS x86_64.
+
+### Fixed
+
+- A panic inside an MCP request handler now returns a `-32603` internal error
+  for that request instead of terminating the server and the client session.
+
 ### Changed
 
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`

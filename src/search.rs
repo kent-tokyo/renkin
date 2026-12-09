@@ -2,7 +2,7 @@ use std::collections::BinaryHeap;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
-use chematic::chem::{molecular_weight, sa_score, standardize};
+use chematic::chem::{molecular_weight, standardize};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,7 +15,7 @@ use crate::chem_env::{
 };
 use crate::evidence::{EvidenceScope, MetadataSource, StepEvidence, TemplateMetadataEntry};
 use crate::retro_generator::{RetroGenerationContext, RetroGenerator};
-use crate::score::{step_cost_iter, template_bonus};
+use crate::score::{sa_score, step_cost_iter, template_bonus};
 use crate::spectator_bond::SpectatorBondPolicy;
 use crate::synthesizability::{ElementAccountingStatus, compute_element_accounting};
 
@@ -1818,7 +1818,7 @@ fn compute_route_cost(
     route: &Route,
     prices: Option<&std::collections::HashMap<String, f64>>,
 ) -> f64 {
-    use chematic::chem::sa_score;
+    use crate::score::sa_score;
 
     let bb_cost: f64 = route
         .building_blocks

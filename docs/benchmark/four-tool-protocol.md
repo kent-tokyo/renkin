@@ -262,3 +262,46 @@ footnote:
 5. **Who configured the competitor.** Each competitor arm uses a documented,
    publicly obtainable configuration fixed before the run, and the report links
    the exact recipe so a third party can dispute it.
+
+### The timing fields are not yet comparable across arms
+
+Audited 2026-12-09 against the current adapters. `planning_elapsed_ms` is
+populated with a different bracket in each arm, and
+`scripts/four_tool_report.py` prints all of them in one p50/p95 column:
+
+| Arm | What `planning_elapsed_ms` currently holds |
+|---|---|
+| RENKIN (`compare_renkin_adapter.py`) | nothing — the adapter passes neither `--search-stats` nor `--first-route-stats`, so no planner-only timer is captured |
+| AiZynthFinder (`compare_aizynthfinder_adapter.py`) | nothing — its self-reported `search_time` is kept in `tool_specific` with a warning that it is a tool-defined lifecycle, not a common metric |
+| Syntheseus (`run_syntheseus_target.py`) | an in-process timer that excludes interpreter start and model load |
+| SynPlanner (`run_synplanner_target.py`) | the whole subprocess wall clock, including interpreter start, model load and gzip export |
+
+Differencing those is the substitution the Arm L section forbids. Until the
+runners agree on one bracket, no cross-arm p50/p95 may be published. Each arm
+must set `cold_start_elapsed_ms` (process start to just before the planner
+call), `planning_elapsed_ms` (the planner call only), and `total_elapsed_ms`
+(whole wrapper), and record its bracket in `tool_specific`.
+
+A planner-only timer is obtainable from every arm, at differing resolution:
+RENKIN `search_stats.search_elapsed_ms`, SynPlanner's `tree_search_stats.csv`
+`search_time` (0.1 s resolution), AiZynthFinder's `search_time`, and an
+in-process timer for Syntheseus. But each of the four defines its own
+lifecycle, so they are reported side by side with their definitions and are
+not differenced.
+
+### Why end-to-end cost is not a speed claim
+
+The formal adapters run one process per target for every arm, including
+RENKIN, so the harness is symmetric. It also means all four pay their
+initialization 500 times. RENKIN's initialization is a Rust binary loading
+templates and stock; the Syntheseus and SynPlanner arms load torch models.
+Per-target `total_elapsed_ms` is therefore a fair and genuinely comparable
+number, but what it mostly measures is cold start.
+
+That is deployment cost, which this protocol already says must not be
+narrated as an inference-speed claim. A speed claim needs the warm-worker arm
+the Arm L section describes — initialization once, many targets planned — for
+all four tools. The harness has no warm-worker path for the competitor arms
+today (`compare_renkin_batch.py` is a RENKIN-only throughput arm and states
+that it does not claim latency comparability). Building that path is a
+prerequisite for any "faster" headline, not a refinement of one.

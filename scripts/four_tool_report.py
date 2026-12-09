@@ -137,6 +137,11 @@ def summarize(records: list[FourToolRecord]) -> dict[str, object]:
                 for row in rows
                 if row.tool_specific.get(tool, {}).get("resource_enforcement") is not None
             }),
+            "timing_brackets": sorted({
+                str(row.tool_specific.get(tool, {}).get("timing_bracket"))
+                for row in rows
+                if row.tool_specific.get(tool, {}).get("timing_bracket") is not None
+            }),
         })
     comparisons = {}
     for index, left in enumerate(summaries):
@@ -154,6 +159,48 @@ def summarize(records: list[FourToolRecord]) -> dict[str, object]:
         "n_records": len(records),
         "groups": summaries,
         "paired_comparisons": comparisons,
+        "planning_time_comparability": _planning_comparability(summaries),
+    }
+
+
+def _planning_comparability(summaries: list[dict[str, object]]) -> dict[str, object]:
+    """State whether the planning p50/p95 column may be read across arms.
+
+    An arm's ``planning_elapsed_ms`` is only comparable with another's when
+    both bracket the same thing. Arms have historically filled this field with
+    a planner-only timer, a whole-subprocess wall clock, or nothing at all, so
+    a shared bracket is asserted here rather than assumed by the reader.
+    """
+    timed = [
+        group for group in summaries
+        if group["planning_elapsed_ms"]["median"] is not None  # type: ignore[index]
+    ]
+    undeclared = sorted(
+        f"{group['tool']}:{group['arm_id']}" for group in timed
+        if len(group["timing_brackets"]) != 1  # type: ignore[arg-type]
+    )
+    brackets = sorted({
+        group["timing_brackets"][0] for group in timed  # type: ignore[index]
+        if len(group["timing_brackets"]) == 1  # type: ignore[arg-type]
+    })
+    comparable = not undeclared and len(brackets) <= 1
+    if comparable:
+        reason = None
+    elif undeclared:
+        reason = (
+            "these arms report a planning time without declaring exactly one "
+            "timing_bracket: " + ", ".join(undeclared)
+        )
+    else:
+        reason = "arms bracket planning time differently: " + ", ".join(brackets)
+    return {
+        "arms_reporting_planning_time": [
+            f"{group['tool']}:{group['arm_id']}" for group in timed
+        ],
+        "declared_brackets": brackets,
+        "arms_without_a_declared_bracket": undeclared,
+        "comparable_across_arms": comparable,
+        "reason": reason,
     }
 
 
@@ -177,14 +224,24 @@ def render_markdown(payload: dict[str, object]) -> str:
         "",
         "## Summary",
         "",
-        "| Tool / arm | Rows | Native route found | Strict shared-stock pass | Planning p50 / p95 (ms) | Peak RSS (bytes; method) | Resource enforcement |",
-        "|---|---:|---|---|---:|---|",
+        "| Tool / arm | Rows | Native route found | Strict shared-stock pass | Planning p50 / p95 (ms) | Timing bracket | Peak RSS (bytes; method) | Resource enforcement |",
+        "|---|---:|---|---|---:|---|---|---|",
     ]
+    comparability = payload.get("planning_time_comparability") or {}
+    if comparability and not comparability.get("comparable_across_arms"):
+        lines[-2:-2] = [
+            f"> The planning p50 / p95 column is **not comparable across arms**: "
+            f"{comparability.get('reason')}. Read each cell only against its own "
+            f"timing bracket.",
+            "",
+        ]
     for group in payload["groups"]:
         enforcement = ", ".join(group["resource_enforcement"]) or "not_measured"
         planning = group["planning_elapsed_ms"]
         latency = ("not_measured" if planning["median"] is None else
                    f"{planning['median']} / {planning['p95']}")
+        brackets = group.get("timing_brackets") or []
+        bracket_text = ", ".join(brackets) if brackets else "not_declared"
         rss = group["peak_rss_bytes"]
         rss_text = "not_measured" if rss["max"] is None else str(rss["max"])
         if rss["measurement_methods"]:
@@ -193,7 +250,7 @@ def render_markdown(payload: dict[str, object]) -> str:
             f"| `{group['tool']}` / `{group['arm_id']}` | {group['n_rows']} | "
             f"{_rate_text(group['native_route_found'])} | "
             f"{_rate_text(group['strict_route_to_shared_stock'])} | "
-            f"{latency} | {rss_text} | {enforcement} |"
+            f"{latency} | {bracket_text} | {rss_text} | {enforcement} |"
         )
     lines += [
         "",

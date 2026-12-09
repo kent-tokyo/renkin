@@ -273,14 +273,25 @@ populated with a different bracket in each arm, and
 |---|---|
 | RENKIN (`compare_renkin_adapter.py`) | nothing — the adapter passes neither `--search-stats` nor `--first-route-stats`, so no planner-only timer is captured |
 | AiZynthFinder (`compare_aizynthfinder_adapter.py`) | nothing — its self-reported `search_time` is kept in `tool_specific` with a warning that it is a tool-defined lifecycle, not a common metric |
-| Syntheseus (`run_syntheseus_target.py`) | an in-process timer that excludes interpreter start and model load |
+| Syntheseus (`run_syntheseus_target.py`) | an in-process timer that excludes interpreter start and imports but **includes** torch model load, stock load and search construction |
 | SynPlanner (`run_synplanner_target.py`) | the whole subprocess wall clock, including interpreter start, model load and gzip export |
 
-Differencing those is the substitution the Arm L section forbids. Until the
-runners agree on one bracket, no cross-arm p50/p95 may be published. Each arm
-must set `cold_start_elapsed_ms` (process start to just before the planner
-call), `planning_elapsed_ms` (the planner call only), and `total_elapsed_ms`
-(whole wrapper), and record its bracket in `tool_specific`.
+Differencing those is the substitution the Arm L section forbids. Each arm
+must therefore set `cold_start_elapsed_ms` (process start to just before the
+planner call), `planning_elapsed_ms` (the planner call only), and
+`total_elapsed_ms` (whole wrapper), and declare its bracket as
+`tool_specific.<tool>.timing_bracket`.
+
+`scripts/four_tool_report.py` now enforces this rather than trusting the
+reader: its `planning_time_comparability` block is `comparable_across_arms:
+false` unless every arm reporting a planning time declares exactly one and the
+same bracket, and the Markdown table carries the bracket per row plus a warning
+line above it when they disagree. The Syntheseus arm now reports cold start
+separately from the planner call, and the SynPlanner arm reports its
+whole-subprocess figure as `total_elapsed_ms` instead of labelling it planning
+time. RENKIN's `--search-stats` whole-search timer is recorded the way the
+AiZynthFinder arm already records its `search_time`: a tool-defined lifecycle in
+`tool_specific`, not a common metric.
 
 A planner-only timer is obtainable from every arm, at differing resolution:
 RENKIN `search_stats.search_elapsed_ms`, SynPlanner's `tree_search_stats.csv`
@@ -305,3 +316,11 @@ all four tools. The harness has no warm-worker path for the competitor arms
 today (`compare_renkin_batch.py` is a RENKIN-only throughput arm and states
 that it does not claim latency comparability). Building that path is a
 prerequisite for any "faster" headline, not a refinement of one.
+
+### Agreed sequencing (2026-12-09)
+
+The solve-rate re-run on current versions is the near-term deliverable, with
+speed carried only as a qualified note naming its bracket and its conditioning.
+The warm-worker arms are built in parallel, not as a gate in front of it. The
+headline solve-rate numbers are still measured after PR #299 and the
+SA-precompute fix land.

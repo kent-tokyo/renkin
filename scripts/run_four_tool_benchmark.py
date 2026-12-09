@@ -243,7 +243,7 @@ def main() -> int:
             parser.error(str(exc))
     defaults = {
         "syntheseus": "syntheseus-0.8.0-localretro-retrostar-shared-stock",
-        "synplanner": "synplanner-1.6.0-shared-stock",
+        "synplanner": "synplanner-1.7.0-shared-stock",
     }
     for tool in ("syntheseus", "synplanner"):
         args.arm_id.setdefault(tool, defaults[tool])

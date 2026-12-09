@@ -43,6 +43,13 @@ def failed_record(args: argparse.Namespace, status: str, reason: str) -> FourToo
     )
 
 
+# The synplan subprocess wall clock covers interpreter start, model load,
+# planning and the gzip export, so it is not a planner-only timer. It is
+# reported as total_elapsed_ms; planning_elapsed_ms stays unset until the
+# runner reads synplan's own tree_search_stats.csv search_time.
+TIMING_BRACKET = "whole_process_not_planner_only"
+
+
 def run(args: argparse.Namespace) -> FourToolRecord:
     output = Path(args.output)
     work = output.with_suffix("")
@@ -88,7 +95,7 @@ def run(args: argparse.Namespace) -> FourToolRecord:
             target_id=args.target_id, target_smiles=args.target_smiles,
             sample_rank=args.sample_rank, arm_id=args.arm_id, routes=routes,
             raw_output_sha256=hashlib.sha256(results_path.read_bytes()).hexdigest(),
-            audit=audit, planning_elapsed_ms=elapsed_ms,
+            audit=audit, total_elapsed_ms=elapsed_ms,
             resource_enforcement=enforcement_label(),
         )
         if warning:
@@ -112,7 +119,7 @@ def main() -> int:
     parser.add_argument("--value-network", required=True, dest="value_network")
     parser.add_argument("--stock", required=True)
     parser.add_argument("--renkin", required=True)
-    parser.add_argument("--arm-id", default="synplanner-1.6.0-shared-stock")
+    parser.add_argument("--arm-id", default="synplanner-1.7.0-shared-stock")
     parser.add_argument("--timeout-s", type=float, default=150)
     parser.add_argument("--grace-s", type=float, default=10)
     parser.add_argument("--output", required=True)

@@ -8,8 +8,17 @@
 # rdkit is the SMARTS/SMILES engine used for real reaction-center bond
 # attribution; rdchiral re-extracts each historical reaction's template;
 # datasets + huggingface_hub load and pin the exact USPTO-50k revision
-# (bisectgroup/USPTO_50K) the sidecar is generated from. Versions below are
-# what the checked-in data/ring_context_metadata_500.json was generated with.
+# (bisectgroup/USPTO_50K) the sidecar is generated from.
+#
+# The pins below are what a REGENERATION runs with today, and Dependabot moves
+# them. They are NOT the provenance of the checked-in sidecar: the authority
+# for that is data/ring_context_metadata_500.json's own recorded fields
+# (`rdkit_version` 2025.09.3, `rdchiral_version` 1.1.0, `datasets_version`
+# 5.0.0, `python_version` 3.13.6, `source_dataset_revision`), which the
+# generator writes and the Rust loader validates against. Expect a
+# regeneration under newer pins to report a different environment; that is a
+# reason to compare the emitted rules, not to assume the pins describe the
+# artifact.
 rdkit==2026.3.6
 rdchiral==1.1.0
 datasets==5.0.1

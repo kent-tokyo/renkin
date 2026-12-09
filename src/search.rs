@@ -91,7 +91,7 @@ struct RetroEntry {
 type RetroCache = FxHashMap<String, Arc<Vec<RetroEntry>>>;
 
 /// Suggested reaction conditions for a synthesis step (rule-based, hand-crafted rules only).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct ReactionConditions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catalyst: Option<String>,

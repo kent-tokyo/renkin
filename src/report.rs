@@ -702,4 +702,91 @@ mod tests {
         );
         assert!(!bare.contains("class=\"ev\""), "nothing is invented");
     }
+
+    #[test]
+    fn precedent_examples_warnings_and_remainder_render() {
+        use crate::evidence::{
+            ConditionCandidate, EvidenceScope, ExampleMatch, MetadataSource, ReactionExample,
+            ReactionWarning, ReportedYield, ResolvedReactionExample, StepEvidence, WarningSeverity,
+            YieldBasis, YieldPercentage,
+        };
+        fn example(id: &str, with_data: bool) -> ReactionExample {
+            ReactionExample {
+                id: id.to_owned(),
+                target_smiles: ASPIRIN.to_owned(),
+                precursor_smiles: vec!["CC(=O)O".to_owned()],
+                conditions: with_data.then(|| ConditionCandidate {
+                    catalysts: vec![],
+                    reagents: vec!["AcCl".to_owned()],
+                    bases: vec!["pyridine".to_owned()],
+                    solvents: vec![],
+                    temperature_c: None,
+                    time_hours: None,
+                    atmosphere: None,
+                    notes: None,
+                    source: MetadataSource::DatasetRecord,
+                    scope: EvidenceScope::SubstrateSpecific,
+                    reference_ids: vec![],
+                }),
+                reported_yield: with_data.then(|| ReportedYield {
+                    percentage: YieldPercentage::Single(64.0),
+                    basis: YieldBasis::Assay,
+                    source: MetadataSource::DatasetRecord,
+                    scope: EvidenceScope::SubstrateSpecific,
+                    reference_ids: vec![],
+                }),
+                warnings: if with_data {
+                    vec![ReactionWarning {
+                        code: "exotherm".to_owned(),
+                        severity: WarningSeverity::High,
+                        message: "Addition is exothermic.".to_owned(),
+                        source: MetadataSource::DatasetRecord,
+                        scope: EvidenceScope::SubstrateSpecific,
+                        reference_ids: vec![],
+                    }]
+                } else {
+                    vec![]
+                },
+                reference_ids: vec![],
+                dataset_record_id: None,
+                notes: None,
+            }
+        }
+        let mut s = step(ASPIRIN, &["CC(=O)O"]);
+        s.reaction_family = None;
+        s.evidence = Some(StepEvidence {
+            warnings: vec![ReactionWarning {
+                code: "competing_hydrolysis".to_owned(),
+                severity: WarningSeverity::Low,
+                message: "Aqueous workup can hydrolyse the ester.".to_owned(),
+                source: MetadataSource::Literature,
+                scope: EvidenceScope::Template,
+                reference_ids: vec![],
+            }],
+            examples: vec![
+                ResolvedReactionExample {
+                    match_kind: ExampleMatch::TemplateOnly,
+                    example: example("ex-with-data", true),
+                },
+                ResolvedReactionExample {
+                    match_kind: ExampleMatch::TemplateOnly,
+                    example: example("ex-bare", false),
+                },
+            ],
+            template_examples_total: 5,
+            ..StepEvidence::default()
+        });
+        let html = routes_html_report(ASPIRIN, &[route(vec![s], &["CC(=O)O"])], None);
+        assert!(
+            html.contains("different-substrate precedent</span> AcCl, pyridine; yield 64% assay")
+        );
+        assert!(
+            html.contains("different-substrate precedent</span> ex-bare"),
+            "an example with no recorded data falls back to its id"
+        );
+        assert!(html.contains("… and 3 more template examples"));
+        assert!(html.contains("warning (high)</span> Addition is exothermic."));
+        assert!(html.contains("warning (low)</span> Aqueous workup can hydrolyse the ester."));
+        assert!(!html.contains("family</span>"), "no family was assigned");
+    }
 }

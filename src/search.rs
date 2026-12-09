@@ -1967,6 +1967,103 @@ type BeamEvictionStats = (usize, f64, f64, f64);
 /// `(trace_id, rank, survived)` for one traced node -- see [`beam_prune`].
 type TraceRank = (u64, usize, bool);
 
+/// What the search expands next.
+///
+/// The frontier is the one part of this search that a different algorithm
+/// (Retro\*, MCTS) genuinely replaces: proposal generation, deduplication,
+/// stock semantics, route integrity, the route-constraint gate and every
+/// budget are shared and stay in [`find_routes_with_control_prepared`]. This
+/// trait is that seam and nothing more -- it is deliberately not a plugin
+/// interface for scoring, which already has its own traits
+/// ([`MoleculeValueEstimator`], [`ReactionPrior`],
+/// [`crate::candidate::CandidateReranker`]).
+///
+/// Introduced as a pure refactor (issue #296, item 4, step 1):
+/// [`BestFirstStrategy`] is today's `BinaryHeap` plus `beam_prune`, moved
+/// behind this trait with its behavior unchanged byte-for-byte. A strategy
+/// must be deterministic for identical inputs; one that needs randomness
+/// takes an explicit seed, because this crate asserts byte-identical
+/// diagnostics JSON across repeated runs.
+trait SearchStrategy {
+    /// Add a generated node to the frontier.
+    fn push(&mut self, node: Node);
+
+    /// Take the node to expand next, or `None` when the frontier is empty.
+    fn pop(&mut self) -> Option<Node>;
+
+    /// Called once per expansion, after that node's children were pushed.
+    /// A strategy that bounds its frontier does it here and reports what it
+    /// dropped; one that does not returns [`FrontierPrune::default`].
+    fn after_expansion(&mut self, config: &SearchConfig) -> FrontierPrune;
+}
+
+/// What a strategy's own frontier bookkeeping did during one
+/// [`SearchStrategy::after_expansion`] call. Exactly the values the search
+/// loop folds into `SearchStats`/`CrowdOutDiagnostics`.
+#[derive(Debug, Default)]
+struct FrontierPrune {
+    /// `true` once the frontier has exceeded the configured beam width --
+    /// recorded even when the prune itself keeps every node.
+    limit_hit: bool,
+    eviction: Option<BeamEvictionStats>,
+    trace_ranks: Vec<TraceRank>,
+    diversity: DiversityReservationStats,
+}
+
+/// Today's strategy: a min-heap on `f = g + h` (A\* when `beam_width` is 0),
+/// pruned to the beam width after each expansion.
+struct BestFirstStrategy {
+    heap: BinaryHeap<Node>,
+}
+
+impl BestFirstStrategy {
+    fn new() -> Self {
+        Self {
+            heap: BinaryHeap::new(),
+        }
+    }
+}
+
+impl SearchStrategy for BestFirstStrategy {
+    fn push(&mut self, node: Node) {
+        self.heap.push(node);
+    }
+
+    fn pop(&mut self) -> Option<Node> {
+        self.heap.pop()
+    }
+
+    fn after_expansion(&mut self, config: &SearchConfig) -> FrontierPrune {
+        let limit_hit = config.beam_width > 0 && self.heap.len() > config.beam_width;
+        // Unchanged from the pre-refactor loop, including the two call
+        // shapes: the reservation variant is only reached when direct
+        // generator slots are configured, so a native-only run keeps
+        // calling `beam_prune` exactly as before.
+        let (eviction, trace_ranks, diversity) = if config.retro_generator_slots == 0 {
+            beam_prune(
+                &mut self.heap,
+                config.beam_width,
+                config.beam_diversity_policy,
+                config.beam_diversity_slots,
+            )
+        } else {
+            beam_prune_with_direct_reservation(
+                &mut self.heap,
+                config.beam_width,
+                config.beam_diversity_policy,
+                config.beam_diversity_slots,
+                config.retro_generator_slots,
+            )
+        };
+        FrontierPrune {
+            limit_hit,
+            eviction,
+            trace_ranks,
+            diversity,
+        }
+    }
+}
+
 fn node_score_cmp(a: &Node, b: &Node) -> std::cmp::Ordering {
     a.f().total_cmp(&b.f())
 }
@@ -3567,7 +3664,10 @@ pub(crate) fn find_routes_with_control_prepared(
 
     let mut routes: Vec<Route> = Vec::new();
     let mut best_g_by_frontier: FxHashMap<FrontierKey, f64> = FxHashMap::default();
-    let mut heap: BinaryHeap<Node> = BinaryHeap::new();
+    // The frontier lives behind `SearchStrategy` (issue #296 item 4): this
+    // loop never touches a heap directly, so a different frontier discipline
+    // is a new implementation rather than a new branch in here.
+    let mut strategy = BestFirstStrategy::new();
     let mut sa_cache: FxHashMap<String, f64> = FxHashMap::default();
     let mut bb_cache: FxHashMap<String, bool> = FxHashMap::default();
     // The root comes from external text and may be canonical but not yet
@@ -3613,7 +3713,7 @@ pub(crate) fn find_routes_with_control_prepared(
         &mut stock_lookup_diagnostics,
         config.value_estimator.as_ref(),
     );
-    heap.push(Node {
+    strategy.push(Node {
         frontier: initial,
         path: None,
         depth: 0,
@@ -3623,7 +3723,7 @@ pub(crate) fn find_routes_with_control_prepared(
         family_key: None,
     });
 
-    'frontier: while let Some(node) = heap.pop() {
+    'frontier: while let Some(node) = strategy.pop() {
         #[cfg(not(target_arch = "wasm32"))]
         {
             nodes_popped += 1;
@@ -4313,7 +4413,7 @@ pub(crate) fn find_routes_with_control_prepared(
                 break 'frontier;
             }
             nodes_generated += 1;
-            heap.push(Node {
+            strategy.push(Node {
                 frontier: new_frontier,
                 path: new_path,
                 depth: node.depth + 1,
@@ -4324,26 +4424,16 @@ pub(crate) fn find_routes_with_control_prepared(
             });
         }
 
-        // --- Phase 3.2: Beam search pruning ---
-        if config.beam_width > 0 && heap.len() > config.beam_width {
+        // --- Phase 3.2: frontier bookkeeping (beam pruning today) ---
+        let FrontierPrune {
+            limit_hit,
+            eviction: eviction_stats,
+            trace_ranks,
+            diversity: diversity_stats,
+        } = strategy.after_expansion(config);
+        if limit_hit {
             beam_limit_hit = true;
         }
-        let (eviction_stats, trace_ranks, diversity_stats) = if config.retro_generator_slots == 0 {
-            beam_prune(
-                &mut heap,
-                config.beam_width,
-                config.beam_diversity_policy,
-                config.beam_diversity_slots,
-            )
-        } else {
-            beam_prune_with_direct_reservation(
-                &mut heap,
-                config.beam_width,
-                config.beam_diversity_policy,
-                config.beam_diversity_slots,
-                config.retro_generator_slots,
-            )
-        };
         if let Some((evicted_n, evicted_min, evicted_max, boundary)) = eviction_stats {
             crowd_out.beam_prune_invocations += 1;
             crowd_out.candidates_evicted_total += evicted_n as u64;

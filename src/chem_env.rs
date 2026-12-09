@@ -1,6 +1,8 @@
 use std::fs;
 #[cfg(feature = "perf-instrumentation")]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "perf-instrumentation")]
+use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -1440,6 +1442,64 @@ pub fn reset_apply_retro_call_count() {
 #[cfg(not(feature = "perf-instrumentation"))]
 pub fn reset_apply_retro_call_count() {}
 
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_REACTION_NANOS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_POSTPROCESS_NANOS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_PRODUCT_SETS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_PRODUCT_SETS_UNIQUE: AtomicU64 = AtomicU64::new(0);
+
+/// Wall-clock and work split of [`apply_retro`] across every call since the
+/// last [`reset_apply_retro_phase_nanos`], tracked only under the
+/// `perf-instrumentation` feature (the default build never touches these
+/// atomics, same as [`apply_retro_call_count`]).
+///
+/// `reaction` is time inside chematic's `run_reactants`/
+/// `run_reactants_with_rings` (SMARTS match enumeration plus product
+/// construction -- chematic does not split those two further for us).
+/// `postprocess` is RENKIN's own per-outcome work after the call returns:
+/// charge repair, the aromaticity-integrity screen, `split_fragments`'
+/// canonical-SMILES round-trip, and outcome dedup. `product_sets` counts
+/// the product sets chematic returned; `product_sets_unique` counts those
+/// that survived RENKIN's own outcome dedup, so the gap is exactly the
+/// re-processing that distinct atom-map orientations over one atom set
+/// cause.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+pub struct ApplyRetroPhaseNanos {
+    pub reaction: u64,
+    pub postprocess: u64,
+    pub product_sets: u64,
+    pub product_sets_unique: u64,
+}
+
+#[cfg(feature = "perf-instrumentation")]
+pub fn apply_retro_phase_nanos() -> ApplyRetroPhaseNanos {
+    ApplyRetroPhaseNanos {
+        reaction: APPLY_REACTION_NANOS.load(Ordering::Relaxed),
+        postprocess: APPLY_POSTPROCESS_NANOS.load(Ordering::Relaxed),
+        product_sets: APPLY_PRODUCT_SETS.load(Ordering::Relaxed),
+        product_sets_unique: APPLY_PRODUCT_SETS_UNIQUE.load(Ordering::Relaxed),
+    }
+}
+
+#[cfg(not(feature = "perf-instrumentation"))]
+pub fn apply_retro_phase_nanos() -> ApplyRetroPhaseNanos {
+    ApplyRetroPhaseNanos::default()
+}
+
+#[cfg(feature = "perf-instrumentation")]
+pub fn reset_apply_retro_phase_nanos() {
+    APPLY_REACTION_NANOS.store(0, Ordering::Relaxed);
+    APPLY_POSTPROCESS_NANOS.store(0, Ordering::Relaxed);
+    APPLY_PRODUCT_SETS.store(0, Ordering::Relaxed);
+    APPLY_PRODUCT_SETS_UNIQUE.store(0, Ordering::Relaxed);
+}
+
+#[cfg(not(feature = "perf-instrumentation"))]
+pub fn reset_apply_retro_phase_nanos() {}
+
 /// Repair a specific charge-loss defect in `[#N]` hash-atom template
 /// application (see `hash_atom_candidate_symbols`): expanding a spectator
 /// `[#7:m]`/`[#15:m]` into the literal, always-neutral candidate `N`/`n`/
@@ -1542,6 +1602,8 @@ fn apply_retro_impl(
         // Fast path: the ~57% of the corpus with no [#N] atoms, byte-for-
         // byte identical to this function's pre-Issue-88-fix behavior --
         // zero extra allocation or lookup.
+        #[cfg(feature = "perf-instrumentation")]
+        let reaction_t0 = Instant::now();
         let products = match prepared {
             Some(prepared) => prepared
                 .variants
@@ -1553,15 +1615,46 @@ fn apply_retro_impl(
                 .unwrap_or_default(),
             None => run_reactants(&rule.smirks, &[mol]).unwrap_or_default(),
         };
-        return products
-            .into_iter()
-            .map(|products| {
-                products
-                    .into_iter()
-                    .flat_map(|product_mol| split_fragments(&product_mol))
-                    .collect()
-            })
-            .collect();
+        #[cfg(feature = "perf-instrumentation")]
+        {
+            APPLY_REACTION_NANOS
+                .fetch_add(reaction_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            APPLY_PRODUCT_SETS.fetch_add(products.len() as u64, Ordering::Relaxed);
+        }
+        #[cfg(feature = "perf-instrumentation")]
+        let post_t0 = Instant::now();
+        // Distinct SMARTS embeddings over the same atoms can build the same
+        // product graphs, and chematic deliberately does not uniquify
+        // reaction matches by target atom set (swapping template atoms may
+        // produce distinct products, so it cannot). Two embeddings that
+        // yield byte-identical product SMILES, however, can only yield
+        // identical precursors: the fragment split and standardization
+        // below are pure functions of that string. Keying on the raw
+        // product SMILES therefore drops re-processing without dropping a
+        // single distinct product or stereochemistry -- and, unlike a
+        // precursor-level dedup, it does so *before* paying for
+        // `split_fragments`, which is where the cost actually is.
+        let mut seen_products: FxHashSet<Vec<String>> = FxHashSet::default();
+        let mut outcomes: Vec<Vec<PrecursorMol>> = Vec::with_capacity(products.len());
+        for product_set in products {
+            let canonical: Vec<String> = product_set.iter().map(canonical_smiles).collect();
+            if !seen_products.insert(canonical.clone()) {
+                continue;
+            }
+            outcomes.push(
+                canonical
+                    .iter()
+                    .flat_map(|product| split_fragments_from_canonical(product))
+                    .collect(),
+            );
+        }
+        #[cfg(feature = "perf-instrumentation")]
+        {
+            APPLY_POSTPROCESS_NANOS
+                .fetch_add(post_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            APPLY_PRODUCT_SETS_UNIQUE.fetch_add(seen_products.len() as u64, Ordering::Relaxed);
+        }
+        return outcomes;
     }
 
     // [#N] path: try every independently-validated concrete-element
@@ -1570,7 +1663,14 @@ fn apply_retro_impl(
     // agree on a real molecule don't double-count as separate outcomes.
     let mut outcomes: Vec<Vec<PrecursorMol>> = Vec::new();
     let mut seen_signatures: FxHashSet<Vec<String>> = FxHashSet::default();
+    let mut seen_products: FxHashSet<Vec<String>> = FxHashSet::default();
     let mut collect_products = |product_sets: Vec<Vec<Molecule>>| {
+        #[cfg(feature = "perf-instrumentation")]
+        let post_t0 = Instant::now();
+        #[cfg(feature = "perf-instrumentation")]
+        let unique_before = seen_products.len() as u64;
+        #[cfg(feature = "perf-instrumentation")]
+        APPLY_PRODUCT_SETS.fetch_add(product_sets.len() as u64, Ordering::Relaxed);
         for mut products in product_sets {
             for product_mol in products.iter_mut() {
                 repair_spectator_oxide_charge(product_mol);
@@ -1587,9 +1687,21 @@ fn apply_retro_impl(
             {
                 continue;
             }
-            let precursors: Vec<PrecursorMol> = products
-                .into_iter()
-                .flat_map(|product_mol| split_fragments(&product_mol))
+            // Two `[#N]` variants (or two embeddings of one variant) that
+            // build byte-identical product graphs can only split into
+            // identical precursors, so skip the whole fragment/
+            // standardization pass for a product set already seen instead of
+            // re-deriving its precursors and discarding them at the
+            // signature check below. The signature dedup stays as the
+            // authority for outcomes whose *products* differ but whose
+            // precursors agree.
+            let canonical: Vec<String> = products.iter().map(canonical_smiles).collect();
+            if !seen_products.insert(canonical.clone()) {
+                continue;
+            }
+            let precursors: Vec<PrecursorMol> = canonical
+                .iter()
+                .flat_map(|product| split_fragments_from_canonical(product))
                 .collect();
             let mut signature: Vec<String> = precursors.iter().map(|p| p.smiles.clone()).collect();
             signature.sort_unstable();
@@ -1597,22 +1709,42 @@ fn apply_retro_impl(
                 outcomes.push(precursors);
             }
         }
+        #[cfg(feature = "perf-instrumentation")]
+        {
+            APPLY_POSTPROCESS_NANOS
+                .fetch_add(post_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            APPLY_PRODUCT_SETS_UNIQUE.fetch_add(
+                seen_products.len() as u64 - unique_before,
+                Ordering::Relaxed,
+            );
+        }
     };
     match prepared {
         Some(prepared) => {
             for reaction in &prepared.variants {
+                #[cfg(feature = "perf-instrumentation")]
+                let reaction_t0 = Instant::now();
                 let products = match rings {
                     Some(rings) => reaction
                         .run_reactants_with_rings(&[mol], &[rings])
                         .unwrap_or_default(),
                     None => reaction.run_reactants(&[mol]).unwrap_or_default(),
                 };
+                #[cfg(feature = "perf-instrumentation")]
+                APPLY_REACTION_NANOS
+                    .fetch_add(reaction_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 collect_products(products);
             }
         }
         None => {
             for variant in application_smirks_variants(&rule.smirks).iter() {
-                collect_products(run_reactants(variant, &[mol]).unwrap_or_default());
+                #[cfg(feature = "perf-instrumentation")]
+                let reaction_t0 = Instant::now();
+                let products = run_reactants(variant, &[mol]).unwrap_or_default();
+                #[cfg(feature = "perf-instrumentation")]
+                APPLY_REACTION_NANOS
+                    .fetch_add(reaction_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                collect_products(products);
             }
         }
     }
@@ -1741,7 +1873,16 @@ pub struct PrecursorMol {
 /// Filters out chemically invalid fragments (aromatic atoms outside any ring) that
 /// arise from chematic's SMIRKS BFS leaking substituents across product templates.
 pub(crate) fn split_fragments(mol: &Molecule) -> Vec<PrecursorMol> {
-    canonical_smiles(mol)
+    split_fragments_from_canonical(&canonical_smiles(mol))
+}
+
+/// [`split_fragments`] for a caller that has already canonicalized the
+/// product molecule (the only thing `split_fragments` itself does with the
+/// `Molecule`), so a hot path that needs the canonical string anyway -- to
+/// recognize a product set it has already processed, say -- does not
+/// canonicalize the same graph twice.
+pub(crate) fn split_fragments_from_canonical(canonical: &str) -> Vec<PrecursorMol> {
+    canonical
         .split('.')
         .filter_map(|frag| {
             let m = parse(frag).ok()?;

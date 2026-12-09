@@ -322,6 +322,35 @@ fn report_hash_atom_unsupported(rules: &[chem_env::RetroRule]) {
     );
 }
 
+/// Issue #72: extracted templates carry no ring-membership information, so
+/// applying them without the ring-context guard can silently accept a
+/// ring-breaking disconnection whose precursors drop part of the target.
+/// The guard (`--ring-context-policy`) is opt-in and stays `disabled` by
+/// default, because enabling it requires a `--ring-context-sidecar`
+/// validated against the exact loaded template file — a default flip would
+/// break every `--templates` invocation that has no sidecar. Until that
+/// policy question is settled, a run that loads extracted templates with no
+/// policy at least says so, instead of being silently unguarded.
+///
+/// Diagnostic only: prints to stderr and changes no search behavior.
+fn report_unguarded_extracted_templates(rules: &[chem_env::RetroRule], policy_absent: bool) {
+    if !policy_absent {
+        return;
+    }
+    let extracted = rules
+        .iter()
+        .filter(|rule| renkin::search::is_extracted_template(&rule.name))
+        .count();
+    if extracted == 0 {
+        return;
+    }
+    eprintln!(
+        "  warning: {extracted} extracted templates will be applied with the ring-context \
+         guard disabled (Issue #72): ring-breaking disconnections are not detected. \
+         Pass --ring-context-policy conservative --ring-context-sidecar <path> to enable it."
+    );
+}
+
 // ..Default::default() is needed when nn-scoring feature is enabled (adds nn_scorer field).
 // When the feature is off, all fields are explicit, making the spread redundant — suppress lint.
 #[allow(clippy::needless_update)]
@@ -1332,6 +1361,7 @@ fn run_search_cli(args: &[String]) -> Result<()> {
         }
         eprintln!("Loaded {} templates from {path}", extra.len());
         report_hash_atom_unsupported(&extra);
+        report_unguarded_extracted_templates(&extra, ring_context_policy_arg.is_none());
         rules.extend(extra);
     }
 

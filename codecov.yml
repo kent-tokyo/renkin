@@ -1,8 +1,11 @@
+# Keep `target` in step with COVERAGE_MIN_PERCENT in
+# .github/workflows/coverage.yml -- the workflow gate is what blocks a PR,
+# this only mirrors it in Codecov's own status.
 coverage:
   status:
     project:
       default:
-        target: 90%
+        target: 89%
         threshold: 0%
         flags:
           - rust

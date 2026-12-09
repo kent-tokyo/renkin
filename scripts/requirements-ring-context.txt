@@ -19,7 +19,7 @@
 # regeneration under newer pins to report a different environment; that is a
 # reason to compare the emitted rules, not to assume the pins describe the
 # artifact.
-rdkit==2026.3.6
+rdkit==2026.9.3
 rdchiral==1.1.0
-datasets==5.0.1
+datasets==5.2.0
 huggingface_hub==1.32.0

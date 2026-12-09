@@ -27,6 +27,23 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--ring-context-policy disabled` explicitly for a Disabled arm, and
   reproducing any archived Disabled measurement requires that flag.
 
+### Fixed
+
+- Search speed: `apply_retro` no longer derives precursors once per reaction
+  match, only once per distinct product graph. chematic 1.0.31 began
+  preserving different atom-map orientations over the same atom set, and
+  reaction matching deliberately does not uniquify embeddings by target atom
+  set, so 45% of the product sets returned on the fixed 100-target corpus
+  (78,647 of 172,981) were re-canonicalized, re-split and re-validated only
+  to be discarded by the candidate dedup downstream. This was the v1.0.13 ->
+  v1.0.14 regression: 20.56 s -> 31.50 s over that corpus for byte-identical
+  routes. The proposal path is now faster than v1.0.13 (14.86 s vs 16.11 s)
+  despite 79% more chematic matches, and total time drops from 29.21 s to
+  23.27 s against current `main`. Routes, expanded nodes, stock-reaching
+  count and forward-check results are unchanged. Product sets that differ,
+  including only in stereochemistry, all still produce their own candidate.
+  See `docs/benchmark/search-speed-regression-v1.0.14.md`.
+
 ### Added
 
 - Add `renkin.audit_route_file(path, ...)` and `renkin.read_route_text(path)`
@@ -46,6 +63,12 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rule-author default conditions, curated conditions, reported yields,
   examples, warnings, and references, labelled by provenance. A saved JSON
   result keeps this information when rendered (#41).
+- `examples/search_speed_bench.rs`: fixed-corpus search speed benchmark with
+  per-stage attribution (match/apply vs. precursor post-processing vs. SA
+  precompute) and top-1 route digests, plus
+  `chem_env::apply_retro_phase_nanos` under `perf-instrumentation`.
+- `tests/apply_retro_duplicate_outcome_guard.rs`: count-based regression
+  guard for the duplicate-outcome re-processing above.
 - Warn on stderr, at template-load time, when `--templates` loads extracted
   templates and no `--ring-context-policy` is given: those templates carry no
   ring-membership information, so ring-breaking disconnections go undetected

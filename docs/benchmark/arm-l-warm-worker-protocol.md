@@ -6,12 +6,12 @@ claim. It is a measurement protocol, not a result: it says what starts and
 stops the clock, what counts as initialization, how an arm proves it was
 warm, and when the resulting numbers may be read across arms at all.
 
-Implementation: [`scripts/warm_arm_protocol.py`](../../scripts/warm_arm_protocol.py)
+Implementation: [`scripts/warm_arm_protocol.py`](https://github.com/kent-tokyo/renkin/blob/main/scripts/warm_arm_protocol.py)
 (contract and gates), plus one runner per arm —
-[`warm_arm_renkin.py`](../../scripts/warm_arm_renkin.py),
-[`warm_arm_syntheseus.py`](../../scripts/warm_arm_syntheseus.py),
-[`warm_arm_aizynthfinder.py`](../../scripts/warm_arm_aizynthfinder.py),
-[`warm_arm_synplanner.py`](../../scripts/warm_arm_synplanner.py).
+[`warm_arm_renkin.py`](https://github.com/kent-tokyo/renkin/blob/main/scripts/warm_arm_renkin.py),
+[`warm_arm_syntheseus.py`](https://github.com/kent-tokyo/renkin/blob/main/scripts/warm_arm_syntheseus.py),
+[`warm_arm_aizynthfinder.py`](https://github.com/kent-tokyo/renkin/blob/main/scripts/warm_arm_aizynthfinder.py),
+[`warm_arm_synplanner.py`](https://github.com/kent-tokyo/renkin/blob/main/scripts/warm_arm_synplanner.py).
 
 ## Why this arm has to exist
 

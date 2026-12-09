@@ -110,6 +110,31 @@ the derived `pass`/`fail`/`partial` status, never the findings. See the
 semantics and the [private-stock guide](../guides/private-stock-policy.md) for
 vendor policy.
 
+### Audit a planner's output file directly
+
+```python
+report = renkin.audit_route_file(
+    "output.json.gz",                       # aizynthcli batch output, as written
+    format="aizynthfinder",
+    stock_path="data/building_blocks.smi",
+)
+print(report.summary.passed, report.summary.fail, report.summary.partial)
+```
+
+`audit_route_file` takes a path instead of a string and returns the typed
+report. It is pure Python over the unchanged `audit_route`: it reads the file,
+gunzips it when the leading bytes are gzip (the content decides, not the
+extension -- `aizynthcli --output out.json.gz` and SynPlanner's
+`results.json.gz` are gzipped by convention), then calls `audit_route_report`.
+Regular files only, no symlinks, and a 64 MiB ceiling before and after
+decompression -- the same input boundary `renkin audit-route` applies. The
+on-disk encoding never reaches the report: a gzipped file and a decompressed
+copy of it audit to identical reports, `audit_manifest.input_sha256` included.
+
+`audit_route_report(content, ...)` is the same typed report from a string, with
+`audit_route`'s exact arguments, validation, and errors. `read_route_text(path)`
+exposes only the read-and-maybe-gunzip step, for callers that want the text.
+
 ## Errors and compatibility
 
 Invalid SMILES, invalid policy values, unreadable or malformed assets,

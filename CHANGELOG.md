@@ -8,6 +8,25 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Default the ring-context guard to `conservative` when the loaded
+  `--templates` content is the corpus the built-in sidecar was generated from
+  (Issue #72). Extracted templates carry no ring-membership information, so
+  until now a `--templates` run silently applied them with no ring-topology
+  guard at all. The sidecar for the checked-in corpus is embedded in the
+  binary, so this needs no data directory and no new flag; a template file it
+  was not generated from has no metadata, stays unguarded, and says so on
+  stderr. `--ring-context-policy disabled` is the explicit opt-out, and an
+  explicit policy no longer needs `--ring-context-sidecar` for the shipped
+  corpus. Coverage tiers are excluded, since coverage mode rejects an active
+  policy outright. The 500-target Conservative-vs-Disabled ablation found no
+  statistically significant difference in `route_to_configured_stock`
+  (-0.8pt, 95% CI [-1.6, -0.2], p=0.125, n=4 discordant pairs), but route
+  output can change: `scripts/compare_renkin_adapter.py` now passes
+  `--ring-context-policy disabled` explicitly for a Disabled arm, and
+  reproducing any archived Disabled measurement requires that flag.
+
 ### Added
 
 - Route constraints are now enforced *inside* the search, at its
@@ -28,6 +47,15 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ordering-only `prefer_reaction_families` clause is unchanged. An
   unconstrained search is byte-for-byte unchanged, output and stats JSON
   included.
+- Add `renkin.audit_route_file(path, ...)` and `renkin.read_route_text(path)`
+  to the Python package, so a planner's output file can be audited by path
+  instead of only as a string. Gzip is detected from the leading bytes rather
+  than the extension, which covers `aizynthcli --output out.json.gz` and
+  SynPlanner's `results.json.gz` as written; regular files only, no symlinks,
+  and the same 64 MiB ceiling `renkin audit-route` applies before and after
+  decompression. Pure Python over the unchanged `audit_route`: no audit
+  behavior changes, and a gzipped file and a decompressed copy of it audit to
+  identical reports, `audit_manifest.input_sha256` included.
 - `--format explain` now prints template-level `condition_candidates` and
   `reported_yields` from a `schema_version: 1` evidence sidecar, each with its
   cited references. Previously only substrate examples and warnings were

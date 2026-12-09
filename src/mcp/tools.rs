@@ -357,6 +357,7 @@ pub fn capability_contract() -> Value {
             "max_routes": 100,
             "max_candidate_trace": search::MAX_CANDIDATE_TRACE,
             "search_modes": ["standard", "coverage"],
+            "search_strategies": ["a_star", "beam"],
             "standard_timeout_secs": {"minimum": 1, "maximum": MAX_STANDARD_TIMEOUT_SECS},
             "coverage_stage2_timeout": true,
             "budgets": [

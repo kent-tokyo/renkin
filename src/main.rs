@@ -401,6 +401,7 @@ fn run_search_cli(args: &[String]) -> Result<()> {
     let mut top_templates: Option<usize> = None;
     let mut max_routes: usize = 5;
     let mut beam_width: usize = 0;
+    let mut search_strategy_arg: Option<String> = None;
     let mut format: String = "json".to_string();
     let mut avoid_elements: String = String::new();
     let mut require_elements: String = String::new();
@@ -533,6 +534,10 @@ fn run_search_cli(args: &[String]) -> Result<()> {
                         "--beam-width value must be a non-negative integer, got {value:?}"
                     )
                 })?;
+            }
+            "--search-strategy" => {
+                search_strategy_arg =
+                    Some(required_flag_value(args, &mut i, "--search-strategy")?.to_owned());
             }
             "--format" | "-f" => {
                 format = required_flag_value(args, &mut i, "--format")?.to_owned();
@@ -875,6 +880,9 @@ fn run_search_cli(args: &[String]) -> Result<()> {
              --depth  / -d      Max retrosynthesis depth (default: 5)\n  \
              --max-routes / -n  Max routes to return (default: 5)\n  \
              --beam-width / -w  Beam search width, 0 = unlimited A* (default: 0)\n  \
+             --search-strategy <a-star|beam>  Assert which frontier discipline this run \
+             uses; must agree with --beam-width (0 = a-star, >0 = beam). Reporting and \
+             validation only -- it never changes which strategy runs\n  \
              --building-blocks  Path to .smi file of commercial starting materials\n  \
              --templates        Path to extracted SMIRKS templates file (tab-separated)\n  \
              --template-metadata <path>  JSON sidecar of curated evidence keyed by template_id\n  \
@@ -1731,6 +1739,28 @@ fn run_search_cli(args: &[String]) -> Result<()> {
              --beam-diversity-policy retry-on-beam-exhaustion; select one auditable retry arm"
         );
     }
+    // Issue #296 item 4, step 2: an explicit name for the frontier discipline
+    // the search already selects from `--beam-width`. It never changes which
+    // strategy runs -- it states the caller's expectation and fails loudly
+    // when the two disagree, so a script that means to run a beam cannot
+    // silently run unlimited A* because a `--beam-width` was dropped.
+    match search_strategy_arg.as_deref() {
+        None => {}
+        Some("a-star") if beam_width != 0 => {
+            bail!(
+                "--search-strategy a-star requires --beam-width 0 (got {beam_width}); \
+                 a positive width is the beam strategy"
+            );
+        }
+        Some("beam") if beam_width == 0 => {
+            bail!(
+                "--search-strategy beam requires --beam-width > 0; 0 is the unlimited \
+                 A* frontier"
+            );
+        }
+        Some("a-star" | "beam") => {}
+        Some(other) => bail!("--search-strategy must be a-star or beam, got {other:?}"),
+    }
     if beam_diversity_retry && (beam_width == 0 || beam_diversity_slots == 0) {
         bail!(
             "--beam-diversity-policy retry-on-beam-exhaustion requires --beam-width > 0 and \
@@ -2144,6 +2174,7 @@ fn run_search_cli(args: &[String]) -> Result<()> {
             object.insert("nodes_generated".into(), stats.nodes_generated.into());
             object.insert("search_elapsed_ms".into(), search_elapsed_ms.into());
             object.insert("routes_returned".into(), routes.len().into());
+            object.insert("strategy".into(), config.strategy_name().into());
             if let Some(label) = termination_label {
                 object.insert("termination".into(), label.into());
             }
@@ -3039,6 +3070,7 @@ fn run_capabilities(args: &[String]) -> Result<()> {
             "max_beam_width": search::MAX_BEAM_WIDTH,
             "max_candidate_trace": search::MAX_CANDIDATE_TRACE,
             "search_modes": ["standard", "coverage", "recovery"],
+            "search_strategies": ["a-star", "beam"],
             "cooperative_cancel": false,
             "coverage_stage2_timeout": true,
             "standard_time_limit": true,

@@ -8,6 +8,18 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `--search-strategy a-star|beam` and `search_stats.strategy` (Issue #296,
+  item 4, step 2). The strategy a run used was derivable only from
+  `--beam-width`, and nothing reported it, so a script that meant to run a
+  beam could silently run unlimited A\* because a `--beam-width` was dropped
+  somewhere. The flag asserts the caller's expectation and fails loudly when
+  it disagrees with the effective beam width (0 is `a-star`, positive is
+  `beam`, including the width a `--search-profile` sets); it never changes
+  which strategy runs. `renkin capabilities` and the MCP capability contract
+  now list the available strategies.
+
 ### Changed
 
 - Internal refactor, no behavior change: the search frontier now lives behind

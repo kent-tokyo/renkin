@@ -113,6 +113,9 @@ described in [Reaction Evidence Metadata](reaction-evidence.md).
 - Default stock is 402 compounds from the repository file when found, or 152
   compiled-in compounds otherwise. The 24 hand-crafted rules do not cover
   every reaction; supply explicit stock and templates for your use case.
+- Extracted templates loaded with `templates_path` are applied without the
+  ring-context guard that the CLI enables by default for the shipped corpus.
+  Use the CLI when that guard matters.
 - No literature/patent auto-search, no automatic side-reaction prediction, no
   yield prediction — see [Reaction Evidence Metadata](reaction-evidence.md)
   for exactly what curated evidence is and isn't.
@@ -123,4 +126,5 @@ described in [Reaction Evidence Metadata](reaction-evidence.md).
 
 - [Python API reference](../api/python.md) — full parameter list, `predict_forward`, `validate_forward`
 - [Reaction Evidence Metadata](reaction-evidence.md) — conditions, yields, references, warnings
+- [Bring Your Own Rules and Model](custom-rules-and-models.md) — extract and validate a rule set, or plug in a single-step model
 - [Rust API](../api/rust.md) / [WASM API](../api/wasm.md) — if you need the engine outside Python

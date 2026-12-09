@@ -3,7 +3,8 @@
 This page maps [SynPlanner](https://github.com/Laboratoire-de-Chemoinformatique/SynPlanner)
 (checked against the 1.6.0 source) planning and interoperability features to
 their RENKIN equivalents. A matching name does not mean a matching algorithm:
-SynPlanner runs MCTS, while RENKIN runs A* over rules and templates. Each
+SynPlanner runs MCTS, while RENKIN runs A* or beam search over rules and
+templates. Each
 section below states what RENKIN actually computes.
 
 | SynPlanner | RENKIN | Notes |
@@ -103,8 +104,9 @@ reader parses route trees only. It does not read the separate `manifest.json`.
 
 - SynPlanner's MCTS variants (UCT/PUCT, NMCS, LazyNMCS), rollout and
   value-network evaluation, and policy networks.
-- The reaction-data curation, mapping, rule-extraction, and training
-  pipelines.
+- The reaction-data curation, mapping, and training pipelines. Template
+  extraction from a reaction corpus and rule-set validation are available;
+  see [Bring Your Own Rules and Model](custom-rules-and-models.md).
 - Route clustering by strategic bonds through route CGRs. This needs atom
   mapping that is carried through the whole route. For RENKIN's structural
   alternative, see `--cluster` in the

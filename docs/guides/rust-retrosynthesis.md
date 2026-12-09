@@ -65,7 +65,28 @@ RENKIN searches with A\* / beam search over a set of retrosynthetic rules:
 
 `h(molecule)` for the A\* heuristic defaults to an SA-Score-based estimate and
 is pluggable via the `MoleculeValueEstimator` trait; template ranking is
-pluggable via the `ReactionPrior` trait.
+pluggable via the `ReactionPrior` trait. A single-step model plugs in through
+the `RetroGenerator` trait, or from Python as a plain callable (see [Bring
+Your Own Rules and Model](custom-rules-and-models.md)).
+
+`beam_width = 0` is unlimited A\*; any positive width is beam search.
+`SearchConfig::strategy_name()` returns `"a_star"` or `"beam"`, the CLI's
+`--search-stats` reports it as `search_stats.strategy`, and
+`--search-strategy a-star|beam` makes a run fail if the effective beam width
+does not match the strategy you expected. The flag never changes which
+strategy runs.
+
+Route constraints (`SearchConfig::route_constraints`, a
+`renkin::constraints::RouteConstraints`) are checked inside the search, when a
+route has no unsolved molecule left. A rejected route does not take one of the
+`max_routes` slots, and `SearchStats::route_constraints` counts rejections per
+clause. With no clause set, the search is unchanged.
+
+On the CLI, extracted templates from the shipped corpus are applied with the
+`conservative` ring-context guard by default (Issue #72), using a metadata
+sidecar built into the binary. `--ring-context-policy disabled` turns it off.
+A template file the built-in sidecar does not cover is applied without the
+guard, with a warning on stderr.
 
 ## WASM: Running in the Browser
 

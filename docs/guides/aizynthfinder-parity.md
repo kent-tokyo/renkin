@@ -87,8 +87,12 @@ steps.
 
 ## Not covered
 
-- MCTS, DFPN, and Retro* with neural expansion or filter policies. RENKIN
-  searches with A* over rules and templates.
+- MCTS, DFPN, and Retro*. RENKIN searches with A* or beam search over rules
+  and templates.
+- Neural filter policies. A neural *expansion* model can be supplied from
+  Python as `retro_generator`; it is consulted only for molecules the rules
+  leave unsolved. See
+  [Bring Your Own Rules and Model](custom-rules-and-models.md).
 - Bond constraints (`freeze_bonds`, `break_bonds`). These require atom-map
   tracking through rule application.
 - Route images (PNG/SVG). `--format mermaid` and `--format tree` provide text

@@ -43,6 +43,38 @@ let config = SearchConfig {
 };
 ```
 
+`config.strategy_name()` returns `"a_star"` when `beam_width` is 0 and
+`"beam"` otherwise.
+
+#### Route constraints
+
+`route_constraints` holds route-level eligibility clauses. The search checks
+them when a route has no unsolved molecule left, so a rejected route does not
+take one of the `max_routes` slots. The default (every field empty) accepts
+every route and leaves the search unchanged.
+
+```rust
+use renkin::constraints::RouteConstraints;
+use renkin::search::SearchConfig;
+
+let config = SearchConfig {
+    max_routes: 3,
+    route_constraints: RouteConstraints {
+        max_steps: Some(3),
+        avoid_building_blocks: vec!["Brc1ccccc1".to_string()],
+        ..Default::default()
+    },
+    ..Default::default()
+};
+```
+
+The clauses are `max_steps`, `max_route_cost`, `min_confidence`,
+`min_success_probability`, `require_building_blocks`, `avoid_building_blocks`,
+`require_reaction_families`, `avoid_reaction_families`, and the
+`forbidden_elements` / `required_elements` bitmasks. The config's own element
+masks are folded in automatically. `SearchStats::route_constraints` reports how
+many complete routes were rejected and by which clause.
+
 ### `find_routes`
 
 Main search function. Returns `(Vec<Route>, SearchStats)`, not a bare `Vec<Route>`.
@@ -96,6 +128,16 @@ rules, `smirks-sha256:<hex>` for extracted templates), `smirks`, `weight`, and
 `..Default::default()` for omitted fields. See
 [Reaction Evidence Metadata](../guides/reaction-evidence.md) for template IDs
 and sidecars.
+
+## Validating a Template File
+
+`renkin::template_doctor::build_template_doctor_report(path)` returns the
+same report as `renkin doctor templates` and Python's
+`renkin.validate_templates`: an `overall` severity and the `sha256`,
+`source_header`, `load_success`, and `concrete_application` checks. It returns
+`Err` only when the file cannot be read; a file that is unusable as a rule set
+comes back as a failing check. See [Bring Your Own Rules and
+Model](../guides/custom-rules-and-models.md).
 
 ## Molecule Utilities
 

@@ -55,13 +55,27 @@ or yield predictions.
 | Stock | `building_blocks`, `avoid_elements`, `require_elements`, `bb_prices_path` | Supply explicit stock or filter/rank leaves. With no `building_blocks`, the extension loads `data/building_blocks.smi` when available, otherwise the compiled fallback. |
 | Templates | `templates_path`, `template_metadata_path`, `top_templates` | Add extracted templates and optional evidence; metadata is validated before search. |
 | Ordering | `reranker_model_path`, `reranker_freq_table_path` | Reorder candidates only. The candidate set is not silently replaced. |
-| Constraints | `avoid_building_blocks`, `require_building_blocks`, `max_route_cost`, `min_confidence`, `min_success_probability`, reaction-family filters, `max_steps` | Filter returned routes explicitly. |
-| Diagnostics | `search_diagnostics`, `candidate_trace_limit` | Add bounded search diagnostics; a trace limit enables diagnostics. |
+| Constraints | `avoid_building_blocks`, `require_building_blocks`, `max_route_cost`, `min_confidence`, `min_success_probability`, `require_reaction_families`, `avoid_reaction_families`, `max_steps` | Route eligibility, enforced inside the search. A rejected route does not use up a `max_routes` slot. `prefer_reaction_families` only reorders. |
+| Budgets | `time_limit_seconds`, `max_expansions`, `max_tree_size`, `max_branching` | Stop or narrow the search by something other than depth. Each echoes its value in the output, and the stopping budgets set `termination` when they end the search. Standard mode only; `0` raises. |
+| Stock semantics | `exclude_target_from_stock`, `banned_molecules`, `small_molecule_terminal`, `priority_templates` | Opt-in parity options for other planners; each adds a matching output field. |
+| Route sets | `cluster`, `n_clusters`, `max_clusters`, `route_diversity`, `diversity_radius` | Add `route_clusters` or `route_set_diversity` to the result. |
+| Diagnostics | `search_diagnostics`, `candidate_trace_limit`, `search_stats`, `first_route_stats` | Add bounded search diagnostics (a trace limit enables them), node and cache counts, or the cost of reaching the first route. |
+
+Because constraints are checked when a route completes, the search keeps
+going until it has `max_routes` eligible routes or a budget stops it. With
+`search_stats=True`, `search_stats.route_constraints` counts the complete
+routes each clause rejected, so "no eligible route within this budget" is
+distinguishable from "no route exists".
 
 `search_mode` is either `"standard"` or `"coverage"`. Coverage requires
 `coverage_templates_path`; optional `coverage_timeout_seconds` and
 `coverage_beam_width` apply only to its second stage. Stage-specific fields
 are absent in standard-mode output rather than guessed as null values.
+
+The ring-context guard that the CLI turns on by default for the shipped
+template corpus (`--ring-context-policy`, Issue #72) has no Python argument.
+Extracted templates loaded through `templates_path` are applied without it,
+and no warning is printed. Use the CLI when you need that guard.
 
 The opt-in `spectator_bond_policy` and `element_accounting_policy` values are
 `"off"`, `"diagnostics_only"`, or `"gated"`. `beam_diversity_policy` is

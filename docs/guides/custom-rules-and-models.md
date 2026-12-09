@@ -99,7 +99,7 @@ on `fail`.
 Then plan with it:
 
 ```bash
-renkin plan "CCOC(=O)c1ccccc1" --templates data/templates_mine.smi --depth 3
+renkin --target "CCOC(=O)c1ccccc1" --templates data/templates_mine.smi --depth 3
 ```
 
 ```python
@@ -108,15 +108,26 @@ renkin.find_routes("CCOC(=O)c1ccccc1", depth=3,
 ```
 
 Rules loaded this way are added to the built-in corpus rather than
-replacing it. Use `top_templates` to cap how many of the extracted ones
-enter the candidate set, ordered by weight.
+replacing it. Use `top_templates` (`--top-templates` on the CLI) to cap how
+many of the extracted ones enter the candidate set, ordered by weight.
+
+Extracted templates carry no ring-membership information, so a template
+can break a ring and drop part of the target without anything noticing.
+The CLI guards against this with `--ring-context-policy`. For the template
+corpus that ships with RENKIN the guard is on by default, because its
+metadata sidecar is built into the binary. Your own file has no such
+sidecar, so the CLI applies it unguarded and prints a warning on stderr.
+To guard it, generate a sidecar for that exact file with
+`scripts/generate_ring_context_metadata.py` and pass
+`--ring-context-policy conservative --ring-context-sidecar <path>`. The
+Python binding has no ring-context argument and never applies the guard.
 
 ## 3. Supply a single-step model
 
 A trained model needs no Rust build. Any Python callable will do:
 
 ```python
-import json, renkin
+import hashlib, json, renkin
 
 def model(target, depth, max_proposals):
     """Propose up to max_proposals disconnections of target."""

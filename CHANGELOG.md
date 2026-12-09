@@ -8,6 +8,20 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Internal refactor, no behavior change: the search frontier now lives behind
+  a `SearchStrategy` seam (`BestFirstStrategy` = today's `BinaryHeap` on
+  `f = g + h` plus `beam_prune`), so the main loop no longer touches a heap
+  directly (Issue #296, item 4, step 1). Proposal generation, deduplication,
+  stock semantics, route integrity, the route-constraint gate and every
+  budget stay shared, which is what makes an alternative frontier discipline
+  (Retro*, MCTS) a new implementation rather than a new branch in the loop.
+  Verified byte-for-byte against the previous build on four targets across
+  A*, beam, and reserved-diversity-beam configurations with
+  `--search-diagnostics --search-stats`: every field is identical except
+  `search_stats.search_elapsed_ms`, which is wall clock.
+
 ### Added
 
 - The MCP planning tools (`find_routes`, `find_pareto_routes`,

@@ -10,6 +10,25 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Route constraints are now enforced *inside* the search, at its
+  route-acceptance boundary, instead of being applied to the finished result
+  set by each caller (Issue #296). `SearchConfig::route_constraints`
+  (`renkin::constraints::RouteConstraints`) covers `max_steps`,
+  `max_route_cost`, `min_confidence`, `min_success_probability`,
+  require/avoid building blocks, require/avoid reaction families, and the
+  existing element masks, which are folded in automatically. A rejected
+  complete route no longer consumes one of the `max_routes` slots: the search
+  keeps going until it has `max_routes` *eligible* routes or a budget stops
+  it, so a constrained query no longer silently loses routes that lay just
+  outside the unconstrained budget. `search_stats.route_constraints` reports
+  how many complete routes were rejected and by which clause, so "no eligible
+  route within this budget" is distinguishable from "no route exists". The
+  CLI (`--constraints`), Python (`find_routes` keyword arguments) and the MCP
+  `plan_with_constraints` tool all delegate to that one implementation; the
+  ordering-only `prefer_reaction_families` clause is unchanged. An
+  unconstrained search is byte-for-byte unchanged, output and stats JSON
+  included.
+
 - Warn on stderr, at template-load time, when `--templates` loads extracted
   templates and no `--ring-context-policy` is given: those templates carry no
   ring-membership information, so ring-breaking disconnections go undetected

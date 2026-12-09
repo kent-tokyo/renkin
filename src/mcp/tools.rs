@@ -542,6 +542,20 @@ fn handle_explain_route(smiles: &str, args: &Value) -> ToolOutcome {
     ToolOutcome::ok(text)
 }
 
+fn comma_list(args: &Value, key: &str) -> Vec<String> {
+    args[key]
+        .as_str()
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
@@ -558,18 +572,6 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     {
         return ToolOutcome::error(error.to_string());
     }
-    let avoid_bbs: Option<Vec<String>> = args["avoid_building_blocks"].as_str().map(|value| {
-        value
-            .split(',')
-            .map(|item| item.trim().to_string())
-            .collect()
-    });
-    let require_bbs: Option<Vec<String>> = args["require_building_blocks"].as_str().map(|value| {
-        value
-            .split(',')
-            .map(|item| item.trim().to_string())
-            .collect()
-    });
     let max_steps = match bounded_usize_arg(args, "max_steps", 0) {
         Ok(0) => None,
         Ok(value) => Some(value),
@@ -585,22 +587,26 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     ) {
         return ToolOutcome::error(message);
     }
-    let require_fams: Option<Vec<String>> =
-        args["require_reaction_families"].as_str().map(|value| {
-            value
-                .split(',')
-                .map(|item| item.trim().to_string())
-                .collect()
-        });
-    let avoid_fams: Option<Vec<String>> = args["avoid_reaction_families"].as_str().map(|value| {
-        value
-            .split(',')
-            .map(|item| item.trim().to_string())
-            .collect()
-    });
-    let prefer_fams: Option<Vec<String>> = args["prefer_reaction_families"]
-        .as_str()
-        .map(|s| s.split(',').map(|f| f.trim().to_string()).collect());
+    let prefer_fams = comma_list(args, "prefer_reaction_families");
+
+    // Issue #296: every clause below is handed to the search itself rather
+    // than applied to its result. The search therefore keeps looking until
+    // it has `max_routes` *eligible* routes (or a budget stops it), instead
+    // of stopping at `max_routes` unconstrained routes and then discarding
+    // the ones that do not qualify -- which silently dropped eligible routes
+    // that lay just outside the unconstrained budget.
+    let route_constraints = crate::constraints::RouteConstraints {
+        max_steps,
+        max_route_cost,
+        min_confidence,
+        min_success_probability: min_success_prob,
+        avoid_building_blocks: comma_list(args, "avoid_building_blocks"),
+        require_building_blocks: comma_list(args, "require_building_blocks"),
+        require_reaction_families: comma_list(args, "require_reaction_families"),
+        avoid_reaction_families: comma_list(args, "avoid_reaction_families"),
+        forbidden_elements: 0,
+        required_elements: 0,
+    };
 
     let engine = search_engine();
     let config = SearchConfig {
@@ -608,72 +614,43 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
         max_routes,
         forbidden_elements: elem_symbols_to_mask(avoid),
         required_element_present: elem_symbols_to_mask(require),
+        route_constraints,
         ..Default::default()
     };
-    let (mut routes, _) = match engine.find_routes(smiles, &config) {
+    let (mut routes, stats) = match engine.find_routes(smiles, &config) {
         Ok(r) => r,
         Err(e) => return ToolOutcome::error(format!("search error: {e}")),
     };
 
-    // Apply post-filters
-    if let Some(n) = max_steps {
-        routes.retain(|r| r.steps.len() <= n);
-    }
-    if let Some(ref blocked) = avoid_bbs {
-        routes.retain(|route| {
-            !route
-                .building_blocks
-                .iter()
-                .any(|bb| blocked.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(ref required) = require_bbs {
-        routes.retain(|route| {
-            route
-                .building_blocks
-                .iter()
-                .any(|bb| required.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(max_cost) = max_route_cost {
-        routes.retain(|r| r.route_cost <= max_cost);
-    }
-    if let Some(v) = min_confidence {
-        routes.retain(|r| r.confidence >= v);
-    }
-    if let Some(v) = min_success_prob {
-        routes.retain(|r| r.success_probability >= v);
-    }
-    if let Some(ref fams) = require_fams {
-        routes.retain(|route| {
-            route.steps.iter().any(|step| {
+    // Ordering-only preference, the one clause that is not an eligibility
+    // test: it reorders the eligible set and never removes a route.
+    if !prefer_fams.is_empty() {
+        routes.sort_by_key(|route| {
+            let has = route.steps.iter().any(|step| {
                 step.reaction_family
                     .as_deref()
-                    .is_some_and(|family| fams.iter().any(|required| required == family))
-            })
-        });
-    }
-    if let Some(ref fams) = avoid_fams {
-        routes.retain(|route| {
-            !route.steps.iter().any(|step| {
-                step.reaction_family
-                    .as_deref()
-                    .is_some_and(|family| fams.iter().any(|avoided| avoided == family))
-            })
-        });
-    }
-    if let Some(ref fams) = prefer_fams {
-        routes.sort_by_key(|r| {
-            let has = r.steps.iter().any(|s| {
-                s.reaction_family
-                    .as_deref()
-                    .is_some_and(|f| fams.iter().any(|p| p == f))
+                    .is_some_and(|family| prefer_fams.iter().any(|preferred| preferred == family))
             });
-            u8::from(!has)
+            u8::from(!has) // preferred first (0), others after (1)
         });
     }
 
     if routes.is_empty() {
+        let rejected = stats.route_constraints.rejected;
+        if rejected > 0 {
+            let clauses = stats
+                .route_constraints
+                .by_clause
+                .iter()
+                .map(|(clause, count)| format!("{clause}={count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return ToolOutcome::ok(format!(
+                "No routes found for {smiles} matching the given constraints. \
+                 {rejected} complete route(s) were found and rejected by the \
+                 constraints ({clauses}); the search was not cut short by them."
+            ));
+        }
         return ToolOutcome::ok(format!(
             "No routes found for {smiles} matching the given constraints."
         ));
@@ -690,6 +667,12 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
             route.success_probability,
             route.route_cost,
             route.building_blocks.join(", ")
+        ));
+    }
+    if stats.route_constraints.rejected > 0 {
+        text.push_str(&format!(
+            "Rejected by constraints during search: {}\n",
+            stats.route_constraints.rejected
         ));
     }
     ToolOutcome::ok(text)
@@ -1727,12 +1710,32 @@ mod tests {
         assert!(!allowed.is_error, "{}", allowed.text);
         assert!(allowed.text.contains("Routes after constraints: 1"));
 
+        // Issue #296: banning the one building block of the route the
+        // unconstrained search returns first no longer empties the result.
+        // The constraint is enforced inside the search, so the rejected
+        // route does not consume the single `max_routes` slot and an
+        // eligible alternative is returned instead. Only when no eligible
+        // route exists at all is "No routes found" the honest answer, and it
+        // then says how many complete routes the constraints rejected.
         let blocked = handle_plan_with_constraints(
             TARGET,
             &json!({"depth": 2, "max_routes": 1, "avoid_building_blocks": building_block}),
         );
         assert!(!blocked.is_error);
-        assert!(blocked.text.contains("No routes found"));
+        if blocked.text.contains("No routes found") {
+            assert!(
+                blocked.text.contains("rejected by the constraints"),
+                "{}",
+                blocked.text
+            );
+        } else {
+            assert!(blocked.text.contains("Routes after constraints: 1"));
+            assert!(
+                !blocked.text.contains(building_block.as_str()),
+                "{}",
+                blocked.text
+            );
+        }
 
         let missing_family = handle_plan_with_constraints(
             TARGET,

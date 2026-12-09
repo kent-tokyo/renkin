@@ -8,6 +8,16 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Warn on stderr, at template-load time, when `--templates` loads extracted
+  templates and no `--ring-context-policy` is given: those templates carry no
+  ring-membership information, so ring-breaking disconnections go undetected
+  (Issue #72). The guard stays opt-in and `disabled` by default -- enabling it
+  requires a `--ring-context-sidecar` validated against the exact loaded
+  template file -- so this only makes the unguarded default visible instead of
+  silent. Diagnostic only: no search behavior changes.
+
 ### Changed
 
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`

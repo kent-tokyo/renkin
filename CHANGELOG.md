@@ -51,15 +51,18 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The boundary is fail-closed: a callable that raises or returns the wrong
   shape abstains, and the run falls back to the rules alone.
 
-- `--search-strategy a-star|beam` and `search_stats.strategy` (Issue #296,
+- `--search-strategy a_star|beam` and `search_stats.strategy` (Issue #296,
   item 4, step 2). The strategy a run used was derivable only from
   `--beam-width`, and nothing reported it, so a script that meant to run a
   beam could silently run unlimited A\* because a `--beam-width` was dropped
   somewhere. The flag asserts the caller's expectation and fails loudly when
-  it disagrees with the effective beam width (0 is `a-star`, positive is
+  it disagrees with the effective beam width (0 is `a_star`, positive is
   `beam`, including the width a `--search-profile` sets); it never changes
   which strategy runs. `renkin capabilities` and the MCP capability contract
-  now list the available strategies.
+  now list the available strategies. Every surface uses one spelling,
+  `a_star`: the flag, `search_stats.strategy` (CLI and Python), `renkin
+  capabilities` and the MCP contract, so a reported name can be passed back
+  to the flag as is. The flag also accepts `a-star` as an alias.
 
 - The MCP planning tools (`find_routes`, `find_pareto_routes`,
   `plan_with_constraints`) now accept the search budgets the native CLI and
@@ -176,6 +179,12 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   output can change: `scripts/compare_renkin_adapter.py` now passes
   `--ring-context-policy disabled` explicitly for a Disabled arm, and
   reproducing any archived Disabled measurement requires that flag.
+  The Python binding resolves the guard the same way: `find_routes(
+  templates_path=...)` on the shipped corpus runs `conservative`, a template
+  file of its own runs unguarded with a `UserWarning`, and the new
+  `ring_context_policy` / `ring_context_sidecar_path` arguments mirror the CLI
+  flags (`ring_context_policy="disabled"` is the opt-out). Python search
+  output can therefore change for the shipped corpus in the same way.
 
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
   dependency from 1.2.1 to 1.3.3, keeping the CheMatic-family lockfile entries

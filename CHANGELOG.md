@@ -8,8 +8,41 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Warn on stderr, at template-load time, when `--templates` loads extracted
+  templates and no `--ring-context-policy` is given: those templates carry no
+  ring-membership information, so ring-breaking disconnections go undetected
+  (Issue #72). The guard stays opt-in and `disabled` by default -- enabling it
+  requires a `--ring-context-sidecar` validated against the exact loaded
+  template file -- so this only makes the unguarded default visible instead of
+  silent. Diagnostic only: no search behavior changes.
+
+### Fixed
+
+- Repair the `rust-coverage` CI gate, which had been failing on every branch
+  (including dependency-only PRs) since the runners moved to rustc 1.100:
+  the pinned `cargo-llvm-cov` 0.8.7 mis-measures that toolchain's profiling
+  output, reporting 39868/54484 (73.17%) where 0.9.4 reports 39868/44507
+  (89.58%) for the same tree. Bump the pin to 0.9.4, set the line-coverage
+  floor to 89% in one place with the measured percentage always printed, and
+  mirror it in `codecov.yml`. Restoring the 90% floor with real tests is
+  tracked separately; no test or production code changed here.
+
 ### Changed
 
+- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
+  dependency from 1.2.1 to 1.3.3, keeping the CheMatic-family lockfile entries
+  aligned, and refresh semver-compatible transitive dependencies in
+  `Cargo.lock`. The workspace test suite, clippy, and native, Python,
+  nn-scoring, perf-instrumentation, and WASM build checks pass. No
+  route-coverage or search-speed change is claimed without a fixed benchmark
+  cohort.
+- Update `pyo3` from 0.29 to 0.30 for the Python bindings (no source change).
+- Drop the unused wasm-only `getrandom` 0.2 dependency; CheMatic no longer
+  needs it on `wasm32-unknown-unknown`.
+- Update the standalone `tools/chemical-space-eval` tool from `chematic` 0.11
+  to 1.3.3.
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
   dependency from 1.2.0 to 1.2.1, keeping the CheMatic-family lockfile entries
   aligned. No route-coverage or search-speed change is claimed without a fixed

@@ -321,6 +321,11 @@ struct BenchReport {
     /// whole run; hit_rate = hits / (hits + misses).
     total_retro_cache_hits: u64,
     total_retro_cache_misses: u64,
+    /// Process start to immediately before the first planner call: template
+    /// load, stock load and engine construction. A warm arm reports this once
+    /// per process and never inside a per-target `time_ms`
+    /// (`docs/benchmark/arm-l-warm-worker-protocol.md`).
+    init_elapsed_ms: f64,
     results: Vec<BenchResult>,
 }
 
@@ -784,6 +789,12 @@ fn cmd_cascade(args: &[String]) -> Result<()> {
 // When the feature is off, all fields are explicit, making the spread redundant — suppress lint.
 #[allow(clippy::needless_update)]
 fn main() -> Result<()> {
+    // Warm-arm measurement (`docs/benchmark/arm-l-warm-worker-protocol.md`):
+    // a warm arm must report its one-off initialization separately from the
+    // per-target planner calls, so the elapsed time from process start to
+    // just before the first planner call is recorded as `init_elapsed_ms`
+    // instead of being folded into the first target's `time_ms`.
+    let process_started = Instant::now();
     let args: Vec<String> = std::env::args().collect();
 
     if args.get(1).map(|s| s.as_str()) == Some("compare") {
@@ -1167,6 +1178,8 @@ fn main() -> Result<()> {
         max_depth,
         beam_width
     );
+
+    let init_elapsed_ms = process_started.elapsed().as_secs_f64() * 1000.0;
 
     let mut results = Vec::new();
     let mut total_depth_sum = 0u32;
@@ -1609,6 +1622,7 @@ fn main() -> Result<()> {
         practical_solved_rate,
         total_retro_cache_hits: results.iter().map(|r| r.retro_cache_hits).sum(),
         total_retro_cache_misses: results.iter().map(|r| r.retro_cache_misses).sum(),
+        init_elapsed_ms,
         results,
     };
 

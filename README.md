@@ -74,10 +74,11 @@ The registered Phase 55 shared-stock TEST found strict routes for RENKIN on 481/
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
-cargo llvm-cov --workspace --lib --bins --tests --fail-under-lines 90
+cargo llvm-cov --workspace --lib --bins --tests --fail-under-lines 89
 ```
 
-The coverage badge and 90% gate measure default-feature native Rust workspace
+The coverage badge and the 89% CI gate (`COVERAGE_MIN_PERCENT` in
+`.github/workflows/coverage.yml`) measure default-feature native Rust workspace
 tests, including CLI binaries. Python and WASM are tested separately and are not
 part of this percentage.
 

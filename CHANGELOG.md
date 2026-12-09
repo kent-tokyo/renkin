@@ -50,22 +50,6 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   which strategy runs. `renkin capabilities` and the MCP capability contract
   now list the available strategies.
 
-### Changed
-
-- Internal refactor, no behavior change: the search frontier now lives behind
-  a `SearchStrategy` seam (`BestFirstStrategy` = today's `BinaryHeap` on
-  `f = g + h` plus `beam_prune`), so the main loop no longer touches a heap
-  directly (Issue #296, item 4, step 1). Proposal generation, deduplication,
-  stock semantics, route integrity, the route-constraint gate and every
-  budget stay shared, which is what makes an alternative frontier discipline
-  (Retro*, MCTS) a new implementation rather than a new branch in the loop.
-  Verified byte-for-byte against the previous build on four targets across
-  A*, beam, and reserved-diversity-beam configurations with
-  `--search-diagnostics --search-stats`: every field is identical except
-  `search_stats.search_elapsed_ms`, which is wall clock.
-
-### Added
-
 - The MCP planning tools (`find_routes`, `find_pareto_routes`,
   `plan_with_constraints`) now accept the search budgets the native CLI and
   the Python binding have carried for several releases: `beam_width`,
@@ -81,61 +65,6 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `search_mode: coverage`. Advertised in both protocol eras' `tools/list`
   schemas and in the capability contract (`search.budgets`,
   `search.budget_tools`, `search.in_search_route_constraints`).
-
-### Changed
-
-- Stream `.smi` stock files in `ChemEnv::load` and give stocks their own size
-  caps, so a realistic vendor catalog can be loaded at all (Issue #86). The
-  loader used to read the whole file plus a UTF-8 copy of it into memory under
-  the shared 64 MiB text cap, which rejected anything past roughly 4M rows: a
-  5M-row, 80 MB stock failed with `resource_exhausted` in 0.1 s and now loads
-  in 58 s at 420 MiB peak. Where the old path did work it now costs less: a
-  1M-row, 41 MB stock went from 37.7 s / 178 MiB to 34.4 s / 141 MiB. New caps
-  are `MAX_STOCK_FILE_BYTES` (2 GiB, streamed, shared with the importer) and
-  `MAX_COMPILED_STOCK_BYTES` (1 GiB, read whole because the decoder verifies
-  hashes over the full payload); `MAX_STOCK_DATA_ROWS` goes from 1.1M to 20M to
-  clear the 17,422,831-compound ZINC catalog #86 tracks. Row-level behaviour,
-  the normalization contract and stock identity are unchanged. Measurements,
-  the extrapolation to 17.4M compounds and its caveats are in
-  `data/compiled_stock/findings.md`.
-
-### Changed
-
-- Default the ring-context guard to `conservative` when the loaded
-  `--templates` content is the corpus the built-in sidecar was generated from
-  (Issue #72). Extracted templates carry no ring-membership information, so
-  until now a `--templates` run silently applied them with no ring-topology
-  guard at all. The sidecar for the checked-in corpus is embedded in the
-  binary, so this needs no data directory and no new flag; a template file it
-  was not generated from has no metadata, stays unguarded, and says so on
-  stderr. `--ring-context-policy disabled` is the explicit opt-out, and an
-  explicit policy no longer needs `--ring-context-sidecar` for the shipped
-  corpus. Coverage tiers are excluded, since coverage mode rejects an active
-  policy outright. The 500-target Conservative-vs-Disabled ablation found no
-  statistically significant difference in `route_to_configured_stock`
-  (-0.8pt, 95% CI [-1.6, -0.2], p=0.125, n=4 discordant pairs), but route
-  output can change: `scripts/compare_renkin_adapter.py` now passes
-  `--ring-context-policy disabled` explicitly for a Disabled arm, and
-  reproducing any archived Disabled measurement requires that flag.
-
-### Fixed
-
-- Search speed: `apply_retro` no longer derives precursors once per reaction
-  match, only once per distinct product graph. chematic 1.0.31 began
-  preserving different atom-map orientations over the same atom set, and
-  reaction matching deliberately does not uniquify embeddings by target atom
-  set, so 45% of the product sets returned on the fixed 100-target corpus
-  (78,647 of 172,981) were re-canonicalized, re-split and re-validated only
-  to be discarded by the candidate dedup downstream. This was the v1.0.13 ->
-  v1.0.14 regression: 20.56 s -> 31.50 s over that corpus for byte-identical
-  routes. The proposal path is now faster than v1.0.13 (14.86 s vs 16.11 s)
-  despite 79% more chematic matches, and total time drops from 29.21 s to
-  23.27 s against current `main`. Routes, expanded nodes, stock-reaching
-  count and forward-check results are unchanged. Product sets that differ,
-  including only in stereochemistry, all still produce their own candidate.
-  See `docs/benchmark/search-speed-regression-v1.0.14.md`.
-
-### Added
 
 - Route constraints are now enforced *inside* the search, at its
   route-acceptance boundary, instead of being applied to the finished result
@@ -155,6 +84,7 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ordering-only `prefer_reaction_families` clause is unchanged. An
   unconstrained search is byte-for-byte unchanged, output and stats JSON
   included.
+
 - Add `renkin.audit_route_file(path, ...)` and `renkin.read_route_text(path)`
   to the Python package, so a planner's output file can be audited by path
   instead of only as a string. Gzip is detected from the leading bytes rather
@@ -164,29 +94,150 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   decompression. Pure Python over the unchanged `audit_route`: no audit
   behavior changes, and a gzipped file and a decompressed copy of it audit to
   identical reports, `audit_manifest.input_sha256` included.
+
 - `--format explain` now prints template-level `condition_candidates` and
   `reported_yields` from a `schema_version: 1` evidence sidecar, each with its
   cited references. Previously only substrate examples and warnings were
   shown (#41).
+
 - `--format html` and `renkin report` show each step's reaction family,
   rule-author default conditions, curated conditions, reported yields,
   examples, warnings, and references, labelled by provenance. A saved JSON
   result keeps this information when rendered (#41).
+
 - `examples/search_speed_bench.rs`: fixed-corpus search speed benchmark with
   per-stage attribution (match/apply vs. precursor post-processing vs. SA
   precompute) and top-1 route digests, plus
   `chem_env::apply_retro_phase_nanos` under `perf-instrumentation`.
+
 - `tests/apply_retro_duplicate_outcome_guard.rs`: count-based regression
   guard for the duplicate-outcome re-processing above.
+
 - Warn on stderr, at template-load time, when `--templates` loads extracted
-  templates and no `--ring-context-policy` is given: those templates carry no
-  ring-membership information, so ring-breaking disconnections go undetected
-  (Issue #72). The guard stays opt-in and `disabled` by default -- enabling it
-  requires a `--ring-context-sidecar` validated against the exact loaded
-  template file -- so this only makes the unguarded default visible instead of
-  silent. Diagnostic only: no search behavior changes.
+  templates that no ring-context metadata covers and no `--ring-context-policy`
+  is given: those templates carry no ring-membership information, so
+  ring-breaking disconnections go undetected (Issue #72). Diagnostic only.
+  The shipped template corpus no longer reaches this warning: it is guarded
+  by default (see *Changed* below).
+
+### Changed
+
+- Internal refactor, no behavior change: the search frontier now lives behind
+  a `SearchStrategy` seam (`BestFirstStrategy` = today's `BinaryHeap` on
+  `f = g + h` plus `beam_prune`), so the main loop no longer touches a heap
+  directly (Issue #296, item 4, step 1). Proposal generation, deduplication,
+  stock semantics, route integrity, the route-constraint gate and every
+  budget stay shared, which is what makes an alternative frontier discipline
+  (Retro*, MCTS) a new implementation rather than a new branch in the loop.
+  Verified byte-for-byte against the previous build on four targets across
+  A*, beam, and reserved-diversity-beam configurations with
+  `--search-diagnostics --search-stats`: every field is identical except
+  `search_stats.search_elapsed_ms`, which is wall clock.
+
+- Stream `.smi` stock files in `ChemEnv::load` and give stocks their own size
+  caps, so a realistic vendor catalog can be loaded at all (Issue #86). The
+  loader used to read the whole file plus a UTF-8 copy of it into memory under
+  the shared 64 MiB text cap, which rejected anything past roughly 4M rows: a
+  5M-row, 80 MB stock failed with `resource_exhausted` in 0.1 s and now loads
+  in 58 s at 420 MiB peak. Where the old path did work it now costs less: a
+  1M-row, 41 MB stock went from 37.7 s / 178 MiB to 34.4 s / 141 MiB. New caps
+  are `MAX_STOCK_FILE_BYTES` (2 GiB, streamed, shared with the importer) and
+  `MAX_COMPILED_STOCK_BYTES` (1 GiB, read whole because the decoder verifies
+  hashes over the full payload); `MAX_STOCK_DATA_ROWS` goes from 1.1M to 20M to
+  clear the 17,422,831-compound ZINC catalog #86 tracks. Row-level behaviour,
+  the normalization contract and stock identity are unchanged. Measurements,
+  the extrapolation to 17.4M compounds and its caveats are in
+  `data/compiled_stock/findings.md`.
+
+- Default the ring-context guard to `conservative` when the loaded
+  `--templates` content is the corpus the built-in sidecar was generated from
+  (Issue #72). Extracted templates carry no ring-membership information, so
+  until now a `--templates` run silently applied them with no ring-topology
+  guard at all. The sidecar for the checked-in corpus is embedded in the
+  binary, so this needs no data directory and no new flag; a template file it
+  was not generated from has no metadata, stays unguarded, and says so on
+  stderr. `--ring-context-policy disabled` is the explicit opt-out, and an
+  explicit policy no longer needs `--ring-context-sidecar` for the shipped
+  corpus. Coverage tiers are excluded, since coverage mode rejects an active
+  policy outright. The 500-target Conservative-vs-Disabled ablation found no
+  statistically significant difference in `route_to_configured_stock`
+  (-0.8pt, 95% CI [-1.6, -0.2], p=0.125, n=4 discordant pairs), but route
+  output can change: `scripts/compare_renkin_adapter.py` now passes
+  `--ring-context-policy disabled` explicitly for a Disabled arm, and
+  reproducing any archived Disabled measurement requires that flag.
+
+- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
+  dependency from 1.2.1 to 1.3.3, keeping the CheMatic-family lockfile entries
+  aligned, and refresh semver-compatible transitive dependencies in
+  `Cargo.lock`. The workspace test suite, clippy, and native, Python,
+  nn-scoring, perf-instrumentation, and WASM build checks pass. No
+  route-coverage or search-speed change is claimed without a fixed benchmark
+  cohort.
+
+- Update `pyo3` from 0.29 to 0.30 for the Python bindings (no source change).
+
+- Drop the unused wasm-only `getrandom` 0.2 dependency; CheMatic no longer
+  needs it on `wasm32-unknown-unknown`.
+
+- Update the standalone `tools/chemical-space-eval` tool from `chematic` 0.11
+  to 1.3.3.
+
+- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
+  dependency from 1.2.0 to 1.2.1, keeping the CheMatic-family lockfile entries
+  aligned. No route-coverage or search-speed change is claimed without a fixed
+  benchmark cohort.
+
+- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
+  dependency from 1.1.1 to 1.2.0, with all CheMatic-family crates aligned in
+  `Cargo.lock`. The workspace regression suite and native, Python, WASM, and
+  perf-instrumentation build checks pass. This does not establish unchanged
+  route coverage or search speed on a fixed benchmark cohort.
+
+- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
+  dependency to 1.1.1. Adapt SMARTS hint handling for the new atom and bond
+  primitives without collapsing unsupported predicates into misleading hints.
+
+- Keep invalid reaction products fail-closed when CheMatic now rejects them
+  before RENKIN's own integrity checks. Regression tests check the native
+  rejection reason and independently exercise RENKIN's fallback guard.
+
+- Rebaseline synthetic forward-benchmark fixtures for the changed product
+  sanitization and stereochemical candidate ordering. The frozen extracted
+  alcohol-to-ketone templates with implicit product hydrogen currently yield
+  no accepted product under 1.1.1; repairing those templates would change
+  their IDs and requires separate provenance and coverage measurement. No
+  search-success or speed equivalence with earlier releases is claimed.
+
+### Documentation
+
+- Bring the guides and API references in line with this release's behavior:
+  route constraints are enforced inside the search (Python API, private-stock
+  policy, Rust API, and the ASKCOS/Syntheseus first-route note), the Python
+  budget, stock-semantics, route-set and diagnostics arguments are listed,
+  `--search-strategy` / `search_stats.strategy` and the ring-context guard's
+  new default are documented, the parity guides point to `retro_generator`
+  and template extraction instead of listing them as missing, the
+  [Bring Your Own Rules and Model](docs/guides/custom-rules-and-models.md)
+  guide uses a CLI command that exists, the CLI usage text states the
+  ring-context default, the README's coverage floor matches CI (89%), and
+  this Unreleased section is merged into one heading per change type.
 
 ### Fixed
+
+- Search speed: `apply_retro` no longer derives precursors once per reaction
+  match, only once per distinct product graph. chematic 1.0.31 began
+  preserving different atom-map orientations over the same atom set, and
+  reaction matching deliberately does not uniquify embeddings by target atom
+  set, so 45% of the product sets returned on the fixed 100-target corpus
+  (78,647 of 172,981) were re-canonicalized, re-split and re-validated only
+  to be discarded by the candidate dedup downstream. This was the v1.0.13 ->
+  v1.0.14 regression: 20.56 s -> 31.50 s over that corpus for byte-identical
+  routes. The proposal path is now faster than v1.0.13 (14.86 s vs 16.11 s)
+  despite 79% more chematic matches, and total time drops from 29.21 s to
+  23.27 s against current `main`. Routes, expanded nodes, stock-reaching
+  count and forward-check results are unchanged. Product sets that differ,
+  including only in stereochemistry, all still produce their own candidate.
+  See `docs/benchmark/search-speed-regression-v1.0.14.md`.
 
 - Search SA-score scoring is about twice as fast again. Since chematic
   1.2/1.3, `sa_score` builds a full ring descriptor bundle that now also runs
@@ -196,6 +247,7 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   formula, so scores are bit-identical (`tests/sa_score_parity.rs`). On the
   100-target speed benchmark, SA precompute drops from 7.3s to 4.1s and p95
   from 671ms to 618ms (v1.0.13: 628ms), with identical routes.
+
 - Repair the `rust-coverage` CI gate, which had been failing on every branch
   (including dependency-only PRs) since the runners moved to rustc 1.100:
   the pinned `cargo-llvm-cov` 0.8.7 mis-measures that toolchain's profiling
@@ -204,42 +256,6 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   floor to 89% in one place with the measured percentage always printed, and
   mirror it in `codecov.yml`. Restoring the 90% floor with real tests is
   tracked separately; no test or production code changed here.
-
-### Changed
-
-- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency from 1.2.1 to 1.3.3, keeping the CheMatic-family lockfile entries
-  aligned, and refresh semver-compatible transitive dependencies in
-  `Cargo.lock`. The workspace test suite, clippy, and native, Python,
-  nn-scoring, perf-instrumentation, and WASM build checks pass. No
-  route-coverage or search-speed change is claimed without a fixed benchmark
-  cohort.
-- Update `pyo3` from 0.29 to 0.30 for the Python bindings (no source change).
-- Drop the unused wasm-only `getrandom` 0.2 dependency; CheMatic no longer
-  needs it on `wasm32-unknown-unknown`.
-- Update the standalone `tools/chemical-space-eval` tool from `chematic` 0.11
-  to 1.3.3.
-- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency from 1.2.0 to 1.2.1, keeping the CheMatic-family lockfile entries
-  aligned. No route-coverage or search-speed change is claimed without a fixed
-  benchmark cohort.
-- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency from 1.1.1 to 1.2.0, with all CheMatic-family crates aligned in
-  `Cargo.lock`. The workspace regression suite and native, Python, WASM, and
-  perf-instrumentation build checks pass. This does not establish unchanged
-  route coverage or search speed on a fixed benchmark cohort.
-- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency to 1.1.1. Adapt SMARTS hint handling for the new atom and bond
-  primitives without collapsing unsupported predicates into misleading hints.
-- Keep invalid reaction products fail-closed when CheMatic now rejects them
-  before RENKIN's own integrity checks. Regression tests check the native
-  rejection reason and independently exercise RENKIN's fallback guard.
-- Rebaseline synthetic forward-benchmark fixtures for the changed product
-  sanitization and stereochemical candidate ordering. The frozen extracted
-  alcohol-to-ketone templates with implicit product hydrogen currently yield
-  no accepted product under 1.1.1; repairing those templates would change
-  their IDs and requires separate provenance and coverage measurement. No
-  search-success or speed equivalence with earlier releases is claimed.
 
 ## [1.0.15] - 2026-10-10 "Rust Coverage and Documentation"
 

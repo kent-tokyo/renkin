@@ -72,3 +72,10 @@ c1ccccc1        benzene
 # Comments start with #
 Brc1ccccc1      bromobenzene
 ```
+
+A `.smi` stock file is read line by line, so a vendor catalog of several
+million compounds can be loaded directly; the file-size limit for stocks is
+2 GiB. A compiled `.rstock` stock is read whole and is limited to 1 GiB. Load
+time grows with the file (a 5M-row, 80 MB stock took about a minute in the
+measurement recorded in `data/compiled_stock/findings.md`), so reuse a loaded
+stock where you can.

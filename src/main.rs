@@ -939,10 +939,12 @@ fn run_search_cli(args: &[String]) -> Result<()> {
              --bond-index           Bond-center template index: ~24%% faster, no accuracy loss\n  \
              --speed-profile        Explicit speed arm; currently enables --bond-index\n  \
              --bb-prices <path>     CSV (SMILES,price_per_gram) for route cost scoring\n  \
-             --ring-context-policy <policy>  disabled (default) | audit-only | conservative | \
-             ring-only | element-only\n  \
-             --ring-context-sidecar <path>   Ring-context metadata JSON, required unless policy \
-             is disabled\n  \
+             --ring-context-policy <policy>  disabled | audit-only | conservative | \
+             ring-only | element-only. Default: conservative when --templates is the shipped \
+             corpus (built-in sidecar), otherwise disabled with a stderr warning\n  \
+             --ring-context-sidecar <path>   Ring-context metadata JSON for the exact --templates \
+             file; optional for the shipped corpus, required otherwise unless policy is \
+             disabled\n  \
              --spectator-bond-policy <policy>  off (default) | diagnostics-only | gated -- \
              detects a real target bond a retro-rule's own SMIRKS never declares broken but \
              chematic silently drops from precursors (docs/design/spectator-bond-fail-closed-\

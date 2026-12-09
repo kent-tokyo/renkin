@@ -65,6 +65,7 @@ yield, safety, or regulatory claim.
 
 Useful guides:
 
+- [Bring your own rules and model](guides/custom-rules-and-models.md)
 - [Private stock policy](guides/private-stock-policy.md)
 - [Chemical review rubric](guides/chemical-review-rubric.md)
 - [Evidence-carrying interchange](guides/evidence-carrying-interchange.md)

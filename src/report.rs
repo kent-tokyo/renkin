@@ -3,7 +3,10 @@
 //!
 //! Each route is drawn as a retrosynthetic tree: molecule cards (2D SVG
 //! depiction from `chematic-depict`, canonical SMILES, and a terminal badge)
-//! joined by reaction labels (rule name and template ID). The page has no
+//! joined by reaction labels (rule name and template ID). Each reaction also
+//! lists whatever conditions, reported yields, warnings, and references the
+//! step carries (rule-author defaults or a `--template-metadata` evidence
+//! sidecar), labelled by provenance and never invented. The page has no
 //! scripts and no external resources, so it can be archived or attached as
 //! evidence as-is. Leaf badges keep RENKIN's identity policy visible: a leaf
 //! is `stock` only when it is an exact stock member; an opt-in small-molecule
@@ -18,6 +21,10 @@ use std::fmt::Write as _;
 use chematic::depict::{RenderOptions, depict_svg_opts};
 
 use crate::chem_env::{ChemEnv, mol_from_smiles};
+use crate::display::{
+    format_condition_candidate, format_reference, format_reported_yield, format_warning_severity,
+};
+use crate::evidence::ExampleMatch;
 use crate::search::{ReactionStep, Route};
 
 /// Escape text for HTML element content and double-quoted attributes.
@@ -170,9 +177,10 @@ impl Renderer<'_> {
                 let _ = write!(
                     out,
                     "<div class=\"rxn\"><span class=\"arrow\">&#8658;</span> \
-                     <b>{rule}</b> <code>{tid}</code></div><div class=\"children\">",
+                     <b>{rule}</b> <code>{tid}</code></div>{details}<div class=\"children\">",
                     rule = escape(&step.rule),
                     tid = escape(&step.template_id),
+                    details = step_details_html(step),
                 );
                 on_path.push(smiles.to_owned());
                 for precursor in &step.precursors {
@@ -184,6 +192,100 @@ impl Renderer<'_> {
         }
         out.push_str("</div>");
     }
+}
+
+/// Conditions, yields, warnings, and references carried by one step, as an
+/// escaped HTML block under its reaction label. Empty when the step carries
+/// none: nothing is inferred for templates without curated data.
+fn step_details_html(step: &ReactionStep) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(family) = &step.reaction_family {
+        lines.push(format!(
+            "<span class=\"k\">family</span> {}",
+            escape(family)
+        ));
+    }
+    if let Some(c) = &step.conditions {
+        let parts: Vec<&str> = [&c.catalyst, &c.solvent, &c.temperature, &c.notes]
+            .into_iter()
+            .filter_map(|v| v.as_deref())
+            .collect();
+        if !parts.is_empty() {
+            lines.push(format!(
+                "<span class=\"k\">default conditions</span> {} \
+                 <i>(rule-author default, not literature-derived)</i>",
+                escape(&parts.join(", "))
+            ));
+        }
+    }
+    if let Some(ev) = &step.evidence {
+        for c in &ev.condition_candidates {
+            lines.push(format!(
+                "<span class=\"k\">template conditions</span> {}",
+                escape(&format_condition_candidate(c))
+            ));
+        }
+        for y in &ev.reported_yields {
+            lines.push(format!(
+                "<span class=\"k\">template reported yield</span> {}",
+                escape(&format_reported_yield(y))
+            ));
+        }
+        for resolved in &ev.examples {
+            let label = match resolved.match_kind {
+                ExampleMatch::ExactSubstrate => "exact-substrate example",
+                ExampleMatch::TemplateOnly => "different-substrate precedent",
+            };
+            let ex = &resolved.example;
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(c) = &ex.conditions {
+                parts.push(format_condition_candidate(c));
+            }
+            if let Some(y) = &ex.reported_yield {
+                parts.push(format!("yield {}", format_reported_yield(y)));
+            }
+            if let Some(id) = &ex.dataset_record_id {
+                parts.push(format!("record {id}"));
+            }
+            if parts.is_empty() {
+                parts.push(ex.id.clone());
+            }
+            lines.push(format!(
+                "<span class=\"k\">{label}</span> {}",
+                escape(&parts.join("; "))
+            ));
+        }
+        let remaining = ev.template_examples_total.saturating_sub(ev.examples.len());
+        if remaining > 0 {
+            lines.push(format!("… and {remaining} more template examples"));
+        }
+        for w in ev
+            .warnings
+            .iter()
+            .chain(ev.examples.iter().flat_map(|e| e.example.warnings.iter()))
+        {
+            lines.push(format!(
+                "<span class=\"k warn\">warning ({})</span> {}",
+                format_warning_severity(w.severity),
+                escape(&w.message)
+            ));
+        }
+        if !ev.references.is_empty() {
+            let refs: Vec<String> = ev
+                .references
+                .iter()
+                .map(|r| escape(&format_reference(r)))
+                .collect();
+            lines.push(format!(
+                "<span class=\"k\">references</span> {}",
+                refs.join("; ")
+            ));
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("<div class=\"ev\">{}</div>", lines.join("<br>"))
 }
 
 fn root_of<'a>(route: &'a Route, fallback: &'a str) -> &'a str {
@@ -229,6 +331,8 @@ border:1px solid var(--line);background:#fff;color:#1d1d1b;max-width:230px}
 .target .badge{background:var(--target)}
 .rxn{margin:0 0 0 6px;white-space:nowrap;color:var(--muted);font-size:12px}.rxn b{color:var(--fg)}
 .arrow{font-size:14px}.nodepict{padding:20px;color:#6b6b66}
+.ev{margin:0 0 0 6px;max-width:520px;font-size:12px;color:var(--muted)}
+.ev .k{color:var(--fg);font-weight:600}.ev .warn{color:var(--unres)}
 "#;
 
 /// Render `routes` for `target` as a self-contained HTML page.
@@ -293,7 +397,9 @@ pub fn routes_html_report_with_size_terminals(
          <h1>RENKIN routes</h1><p class=\"sub\">Target <code>{target}</code> · {count} route(s)</p>\
          {body}<p class=\"note\">Generated by RENKIN {version}. Depictions by chematic-depict. \
          A route is a structural retrosynthetic proposal, not a claim of laboratory \
-         feasibility, yield, or safety. Badges: <b>stock</b> = exact standardized \
+         feasibility, yield, or safety. Conditions, yields, and references are shown only \
+         where a rule author or a supplied evidence sidecar recorded them; they describe \
+         cited precedent, not a prediction for this route. Badges: <b>stock</b> = exact standardized \
          stock member; <b>size terminal</b> = opt-in small-molecule terminal, not stock.</p>\
          </main></body></html>",
         target = escape(target),
@@ -316,6 +422,12 @@ pub fn routes_html_from_result_json(
         template_id: String,
         target: String,
         precursors: Vec<String>,
+        #[serde(default)]
+        conditions: Option<crate::search::ReactionConditions>,
+        #[serde(default)]
+        reaction_family: Option<String>,
+        #[serde(default)]
+        evidence: Option<crate::evidence::StepEvidence>,
     }
     #[derive(serde::Deserialize)]
     struct RouteInput {
@@ -358,16 +470,16 @@ pub fn routes_html_from_result_json(
                     template_id: step.template_id,
                     target: step.target,
                     precursors: step.precursors,
-                    conditions: None,
+                    conditions: step.conditions,
                     atom_economy: None,
                     atom_economy_raw_percent: None,
                     atom_economy_status: crate::search::AtomEconomyStatus::NotEvaluable,
                     step_confidence: 0.0,
                     procedure_hint: None,
-                    reaction_family: None,
+                    reaction_family: step.reaction_family,
                     metadata_source: None,
                     metadata_scope: None,
-                    evidence: None,
+                    evidence: step.evidence,
                 })
                 .collect(),
             depth: route.depth,
@@ -501,5 +613,180 @@ mod tests {
         let buy = routes_html_report("CCO", &[route(Vec::new(), &["CCO"])], Some(&env));
         assert!(buy.contains("class=\"mol stock\""));
         assert_eq!(buy.matches("<svg").count(), 1);
+    }
+
+    #[test]
+    fn reaction_conditions_yields_and_references_render_escaped() {
+        // Issue #41: the HTML report shows what each step carries, labelled by
+        // provenance, and survives a round trip through saved JSON output.
+        use crate::evidence::{
+            ConditionCandidate, EvidenceReference, EvidenceScope, MetadataSource, ReferenceKind,
+            ReportedYield, StepEvidence, YieldBasis, YieldPercentage,
+        };
+        use crate::search::ReactionConditions;
+        let mut s = step(ASPIRIN, &["CC(=O)O", "O=C(O)c1ccccc1O"]);
+        s.reaction_family = Some("esterification".to_owned());
+        s.conditions = Some(ReactionConditions {
+            catalyst: Some("H2SO4".to_owned()),
+            solvent: None,
+            temperature: Some("reflux".to_owned()),
+            notes: None,
+        });
+        s.evidence = Some(StepEvidence {
+            condition_candidates: vec![ConditionCandidate {
+                catalysts: vec![],
+                reagents: vec!["Ac2O".to_owned()],
+                bases: vec![],
+                solvents: vec!["<toluene>".to_owned()],
+                temperature_c: None,
+                time_hours: None,
+                atmosphere: None,
+                notes: None,
+                source: MetadataSource::Literature,
+                scope: EvidenceScope::Template,
+                reference_ids: vec!["r1".to_owned()],
+            }],
+            reported_yields: vec![ReportedYield {
+                percentage: YieldPercentage::Single(78.0),
+                basis: YieldBasis::Isolated,
+                source: MetadataSource::Literature,
+                scope: EvidenceScope::Template,
+                reference_ids: vec!["r1".to_owned()],
+            }],
+            references: vec![EvidenceReference {
+                id: "r1".to_owned(),
+                kind: ReferenceKind::Patent,
+                identifier: "US1234567".to_owned(),
+                title: None,
+            }],
+            examples: vec![crate::evidence::ResolvedReactionExample {
+                match_kind: crate::evidence::ExampleMatch::ExactSubstrate,
+                example: crate::evidence::ReactionExample {
+                    id: "ex-1".to_owned(),
+                    target_smiles: ASPIRIN.to_owned(),
+                    precursor_smiles: vec!["CC(=O)O".to_owned(), "O=C(O)c1ccccc1O".to_owned()],
+                    conditions: None,
+                    reported_yield: None,
+                    warnings: vec![],
+                    reference_ids: vec!["r1".to_owned()],
+                    dataset_record_id: Some("ord:ds:rxn-1".to_owned()),
+                    notes: None,
+                },
+            }],
+            template_examples_total: 1,
+            ..StepEvidence::default()
+        });
+        let routes = vec![route(vec![s], &["CC(=O)O", "O=C(O)c1ccccc1O"])];
+        let html = routes_html_report(ASPIRIN, &routes, None);
+        assert!(html.contains("H2SO4, reflux"));
+        assert!(html.contains("not literature-derived"));
+        assert!(html.contains("Ac2O, &lt;toluene&gt;"));
+        assert!(html.contains("78% isolated"));
+        assert!(html.contains("Patent US1234567"));
+        assert!(!html.contains("<toluene>"));
+
+        let saved = serde_json::json!({"target": ASPIRIN, "routes": routes});
+        let round_trip = routes_html_from_result_json(&saved.to_string(), None).unwrap();
+        assert!(round_trip.contains("78% isolated"));
+        assert!(round_trip.contains("Patent US1234567"));
+        assert!(round_trip.contains("H2SO4, reflux"));
+        assert!(round_trip.contains("exact-substrate example</span> record ord:ds:rxn-1"));
+
+        let bare = routes_html_report(
+            ASPIRIN,
+            &[route(
+                vec![step(ASPIRIN, &["CC(=O)O", "O=C(O)c1ccccc1O"])],
+                &[],
+            )],
+            None,
+        );
+        assert!(!bare.contains("class=\"ev\""), "nothing is invented");
+    }
+
+    #[test]
+    fn precedent_examples_warnings_and_remainder_render() {
+        use crate::evidence::{
+            ConditionCandidate, EvidenceScope, ExampleMatch, MetadataSource, ReactionExample,
+            ReactionWarning, ReportedYield, ResolvedReactionExample, StepEvidence, WarningSeverity,
+            YieldBasis, YieldPercentage,
+        };
+        fn example(id: &str, with_data: bool) -> ReactionExample {
+            ReactionExample {
+                id: id.to_owned(),
+                target_smiles: ASPIRIN.to_owned(),
+                precursor_smiles: vec!["CC(=O)O".to_owned()],
+                conditions: with_data.then(|| ConditionCandidate {
+                    catalysts: vec![],
+                    reagents: vec!["AcCl".to_owned()],
+                    bases: vec!["pyridine".to_owned()],
+                    solvents: vec![],
+                    temperature_c: None,
+                    time_hours: None,
+                    atmosphere: None,
+                    notes: None,
+                    source: MetadataSource::DatasetRecord,
+                    scope: EvidenceScope::SubstrateSpecific,
+                    reference_ids: vec![],
+                }),
+                reported_yield: with_data.then(|| ReportedYield {
+                    percentage: YieldPercentage::Single(64.0),
+                    basis: YieldBasis::Assay,
+                    source: MetadataSource::DatasetRecord,
+                    scope: EvidenceScope::SubstrateSpecific,
+                    reference_ids: vec![],
+                }),
+                warnings: if with_data {
+                    vec![ReactionWarning {
+                        code: "exotherm".to_owned(),
+                        severity: WarningSeverity::High,
+                        message: "Addition is exothermic.".to_owned(),
+                        source: MetadataSource::DatasetRecord,
+                        scope: EvidenceScope::SubstrateSpecific,
+                        reference_ids: vec![],
+                    }]
+                } else {
+                    vec![]
+                },
+                reference_ids: vec![],
+                dataset_record_id: None,
+                notes: None,
+            }
+        }
+        let mut s = step(ASPIRIN, &["CC(=O)O"]);
+        s.reaction_family = None;
+        s.evidence = Some(StepEvidence {
+            warnings: vec![ReactionWarning {
+                code: "competing_hydrolysis".to_owned(),
+                severity: WarningSeverity::Low,
+                message: "Aqueous workup can hydrolyse the ester.".to_owned(),
+                source: MetadataSource::Literature,
+                scope: EvidenceScope::Template,
+                reference_ids: vec![],
+            }],
+            examples: vec![
+                ResolvedReactionExample {
+                    match_kind: ExampleMatch::TemplateOnly,
+                    example: example("ex-with-data", true),
+                },
+                ResolvedReactionExample {
+                    match_kind: ExampleMatch::TemplateOnly,
+                    example: example("ex-bare", false),
+                },
+            ],
+            template_examples_total: 5,
+            ..StepEvidence::default()
+        });
+        let html = routes_html_report(ASPIRIN, &[route(vec![s], &["CC(=O)O"])], None);
+        assert!(
+            html.contains("different-substrate precedent</span> AcCl, pyridine; yield 64% assay")
+        );
+        assert!(
+            html.contains("different-substrate precedent</span> ex-bare"),
+            "an example with no recorded data falls back to its id"
+        );
+        assert!(html.contains("… and 3 more template examples"));
+        assert!(html.contains("warning (high)</span> Addition is exothermic."));
+        assert!(html.contains("warning (low)</span> Aqueous workup can hydrolyse the ester."));
+        assert!(!html.contains("family</span>"), "no family was assigned");
     }
 }

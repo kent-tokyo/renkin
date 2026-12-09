@@ -13,3 +13,8 @@ from .audit_report import (  # noqa: F401
     StockValidationResult,
     audit_route_report,
 )
+from .route_file import (  # noqa: F401
+    MAX_AUDIT_INPUT_BYTES,
+    audit_route_file,
+    read_route_text,
+)

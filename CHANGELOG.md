@@ -11,6 +11,13 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
+  dependency from 1.2.1 to 1.3.3, keeping the CheMatic-family lockfile entries
+  aligned, and refresh semver-compatible transitive dependencies in
+  `Cargo.lock`. The workspace test suite, clippy, and native, Python,
+  nn-scoring, perf-instrumentation, and WASM build checks pass. No
+  route-coverage or search-speed change is claimed without a fixed benchmark
+  cohort.
+- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
   dependency from 1.2.0 to 1.2.1, keeping the CheMatic-family lockfile entries
   aligned. No route-coverage or search-speed change is claimed without a fixed
   benchmark cohort.

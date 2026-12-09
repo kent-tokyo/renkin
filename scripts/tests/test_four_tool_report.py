@@ -21,6 +21,88 @@ def bracketed_row(tool, target, elapsed, bracket):
     return record
 
 
+def warm_row(tool, target, elapsed, **warm_overrides):
+    """A row as scripts/warm_arm_protocol.py writes it for a warm arm."""
+    record = row(tool, target, True, elapsed)
+    warm = {
+        "init_elapsed_ms": 4_000.0,
+        "init_includes": ["process_start", "model_load"],
+        "process_count": 1,
+        "timer_source": "in-process monotonic timer around the planner call",
+        "timer_resolution_ms": 0.001,
+        "cross_target_state": "init_only",
+        "cross_target_state_evidence": "replay compared",
+        "replay_supported": True,
+    }
+    warm.update(warm_overrides)
+    record.tool_specific = {
+        tool: {"timing_bracket": "warm_planner_call_only", "warm_worker": warm}
+    }
+    return record
+
+
+class WarmArmReportTests(unittest.TestCase):
+    def test_a_cold_only_report_has_no_warm_verdict(self):
+        payload = summarize([row("renkin", "t0", True, 10)])
+        self.assertIsNone(payload["groups"][0]["warm_worker"])
+        warm = payload["warm_arm_comparability"]
+        self.assertFalse(warm["comparable_across_arms"])
+        self.assertEqual(warm["warm_arms"], [])
+        self.assertNotIn("Warm-worker arms", render_markdown(payload))
+
+    def test_matching_warm_arms_are_comparable(self):
+        records = [
+            warm_row("renkin", "t0", 300.0), warm_row("renkin", "t1", 320.0),
+            warm_row("syntheseus", "t0", 900.0), warm_row("syntheseus", "t1", 950.0),
+        ]
+        payload = summarize(records)
+        warm = payload["warm_arm_comparability"]
+        self.assertTrue(warm["comparable_across_arms"], warm["reasons"])
+        self.assertEqual(warm["warm_arms"], ["renkin:renkin-arm", "syntheseus:syntheseus-arm"])
+        group = payload["groups"][0]
+        self.assertEqual(group["warm_worker"]["init_elapsed_ms"], [4_000.0])
+        self.assertEqual(group["warm_worker"]["amortized_init_per_target_ms"], [2_000.0])
+        rendered = render_markdown(payload)
+        self.assertIn("Warm-worker arms", rendered)
+        self.assertNotIn("not comparable across these arms", rendered)
+
+    def test_a_coarse_warm_timer_blocks_the_warm_column(self):
+        records = [
+            warm_row("renkin", "t0", 300.0), warm_row("renkin", "t1", 320.0),
+            warm_row("synplanner", "t0", 300.0, timer_resolution_ms=100.0),
+            warm_row("synplanner", "t1", 300.0, timer_resolution_ms=100.0),
+        ]
+        payload = summarize(records)
+        warm = payload["warm_arm_comparability"]
+        self.assertFalse(warm["comparable_across_arms"])
+        self.assertTrue(any("cannot resolve" in reason for reason in warm["reasons"]))
+        self.assertIn("not comparable across these arms", render_markdown(payload))
+
+    def test_an_unmeasured_cross_target_state_blocks_the_warm_column(self):
+        records = [
+            warm_row("renkin", "t0", 300.0),
+            warm_row("syntheseus", "t0", 900.0, cross_target_state="accumulating"),
+        ]
+        warm = summarize(records)["warm_arm_comparability"]
+        self.assertFalse(warm["comparable_across_arms"])
+        self.assertTrue(any("throughput figure" in reason for reason in warm["reasons"]))
+
+    def test_a_restarted_worker_is_not_a_warm_arm(self):
+        records = [warm_row("renkin", "t0", 300.0, process_count=500)]
+        warm = summarize(records)["warm_arm_comparability"]
+        self.assertFalse(warm["comparable_across_arms"])
+        self.assertTrue(any("initialize exactly once" in reason for reason in warm["reasons"]))
+
+    def test_a_cold_arm_claiming_the_warm_bracket_is_caught(self):
+        records = [
+            warm_row("renkin", "t0", 300.0),
+            bracketed_row("syntheseus", "t0", 900.0, "warm_planner_call_only"),
+        ]
+        warm = summarize(records)["warm_arm_comparability"]
+        self.assertFalse(warm["comparable_across_arms"])
+        self.assertTrue(any("without warm-worker metadata" in reason for reason in warm["reasons"]))
+
+
 class FourToolReportTests(unittest.TestCase):
     def test_wilson_handles_no_trials(self):
         self.assertIsNone(wilson_interval(0, 0))

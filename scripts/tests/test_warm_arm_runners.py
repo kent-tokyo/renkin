@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts import warm_arm_renkin, warm_arm_synplanner
+from scripts import warm_arm_protocol, warm_arm_renkin, warm_arm_synplanner
 from scripts.warm_arm_protocol import WarmArmError, audit_run
 
 TARGETS = [
@@ -130,7 +130,7 @@ class SynPlannerWarmArmTests(unittest.TestCase):
 
     def test_coarse_timer_keeps_the_arm_out_of_the_comparison(self):
         stats = self._stats()
-        run = warm_arm_synplanner.build_run(
+        run = warm_arm_synplanner.build_cli_run(
             stats, TARGETS, arm_id="synplanner-1.7.0-warm-worker",
             init_elapsed_ms=warm_arm_synplanner.derived_init_ms(stats, 20_000.0),
             process_wall_clock_ms=20_000.0,
@@ -141,6 +141,50 @@ class SynPlannerWarmArmTests(unittest.TestCase):
         self.assertFalse(audit["admissible"])
         self.assertTrue(any("resolution" in failure for failure in audit["failures"]))
         self.assertTrue(any("0.1 s resolution" in note for note in run.manifest.notes))
+
+    def test_in_process_mode_is_admissible_and_replayable(self):
+        """The in-process arm is what closes the 0.1 s resolution gap."""
+        measurements = warm_arm_protocol.time_plan_order(
+            TARGETS, passes=2,
+            planner=lambda _: warm_arm_protocol.WarmPlanOutcome(
+                route_found=True, route_count=1, planning_elapsed_ms=300.0
+            ),
+        )
+        run = warm_arm_synplanner.build_in_process_run(
+            measurements, arm_id="synplanner-1.7.0-warm-worker",
+            init_elapsed_ms=4_000.0, process_wall_clock_ms=20_000.0, passes=2,
+        )
+        self.assertTrue(run.manifest.replay_supported)
+        self.assertEqual(run.manifest.cross_target_state, "init_only")
+        self.assertEqual(run.manifest.timer_resolution_ms, 0.001)
+        audit = audit_run(run)
+        self.assertTrue(audit["admissible"], audit["failures"])
+
+    def test_route_artifacts_are_paired_by_plan_order(self):
+        measurements = warm_arm_protocol.time_plan_order(
+            TARGETS[:4], passes=2,
+            planner=lambda _: warm_arm_protocol.WarmPlanOutcome(route_found=True, route_count=1),
+        )
+        collected = [[{"type": "mol", "smiles": "CCO"}] for _ in measurements]
+        collected[1] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            routes_dir = Path(tmp) / "routes"
+            warm_arm_synplanner.attach_route_artifacts(
+                measurements, collected, routes_dir=routes_dir
+            )
+            written = sorted(path.name for path in routes_dir.iterdir())
+        self.assertIsNotNone(measurements[0].route_artifact_sha256)
+        self.assertIsNone(measurements[1].route_artifact_sha256)
+        # Only pass 1 writes artifacts: a replay plans the same target again.
+        self.assertEqual(written, ["t000.json", "t002.json", "t003.json"])
+
+    def test_route_artifact_count_mismatch_is_refused(self):
+        measurements = warm_arm_protocol.time_plan_order(
+            TARGETS[:2], passes=1,
+            planner=lambda _: warm_arm_protocol.WarmPlanOutcome(route_found=False),
+        )
+        with self.assertRaises(WarmArmError):
+            warm_arm_synplanner.attach_route_artifacts(measurements, [[]])
 
     def test_derived_initialization_is_the_residual_of_the_wall_clock(self):
         self.assertEqual(warm_arm_synplanner.derived_init_ms(self._stats(), 20_000.0), 15_200.0)

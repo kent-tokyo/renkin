@@ -113,13 +113,33 @@ arm is the one that fails this gate.
 | RENKIN | `renkin-bench` one process, N targets | in-process, ~µs | yes (duplicate the list; results are positional) | ready |
 | Syntheseus | in-process: one `LocalRetroModel`, per-target `RetroStarSearch` | harness timer around `run_from_mol` + rank-1 extraction | yes | ready in code; arm remains `not_measured` while `renkin[syntheseus]` is capped at `<=0.8.0` |
 | AiZynthFinder | in-process `AiZynthFinder` Python API | harness timer around `tree_search` + `build_routes` | yes | ready in code; needs the container recipe used by the cold arm |
-| SynPlanner | `synplan planning`, one process per batch | `tree_search_stats.csv` `search_time`, 0.1 s resolution | no (export keyed by SMILES collapses duplicates) | **blocked**: fails the resolution gate, so latency is `not_measured` |
+| SynPlanner | in-process: resources loaded once, per-target `Tree` | harness timer around `Tree.run()` | yes | ready in code (`--mode in-process`) |
+| SynPlanner (public CLI) | `synplan planning`, one process per batch | `tree_search_stats.csv` `search_time`, 0.1 s resolution | no (export keyed by SMILES collapses duplicates) | `not_measured` by the resolution gate; kept as the arm a user reproduces from the CLI |
 
-The SynPlanner gap is the one open item for a four-way warm latency table. It
-needs an in-process wrapper around SynPlanner's search API with our own timer,
-the way the other two Python arms are wrapped. Until that exists the table has
-three measured arms and one documented hole, which is a better outcome than a
-fourth column that merely looks comparable.
+SynPlanner's CLI could not join the table: `Tree.to_stats_dict` writes
+`search_time` as `round(curr_time, 1)`, and its route export is keyed by target
+SMILES so a replay collapses. `warm_arm_synplanner.py --mode in-process`
+therefore loads SynPlanner's resources through its own public helpers —
+mirroring `synplan.interfaces.cli.planning_cli`'s configuration handling, so
+the arm stays a documented public configuration — and times `Tree.run()` with
+the harness's timer. The CLI path is kept as `--mode cli`, where the gates
+leave its latency `not_measured` rather than rounding it into the table.
+
+A target that is already a building block is not searched by SynPlanner at all.
+The in-process arm records it as a measured, unsolved target rather than
+dropping it, because every arm must report the same target set.
+
+## Reporting
+
+`scripts/four_tool_report.py` keeps the warm arms in a table of their own: a
+warm cell and a cold cell are different quantities — one excludes the
+initialization the other mostly consists of — so they never share a column
+however alike the headings look. A row is warm when it carries
+`tool_specific.<tool>.warm_worker`, and the report re-checks from the rows what
+the protocol checked from the run artifacts: one process per arm, a measured
+`init_only` cross-target state, a timer fine enough for the arm's own median,
+and no cold arm declaring the warm bracket. Any failure prints above the table
+and sets `warm_arm_comparability.comparable_across_arms` to false.
 
 ## What a passing warm table licenses
 

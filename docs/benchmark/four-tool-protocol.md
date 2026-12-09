@@ -176,3 +176,250 @@ integrated runner copies the verified image identities and their hash into its
 run manifest. The formal report is not
 ready for publication until an independent clean checkout reproduces the
 aggregate results from the tagged artifact.
+
+## 2026-12 revision: version pins and the speed question
+
+This section amends the protocol for the re-run requested after the
+2026-09-16 r2 result (`phase55-r2-result-20260916.md`), which covered only
+RENKIN `1.0.7` and AiZynthFinder `4.4.1` and predates three RENKIN releases.
+
+### Candidate version pins
+
+| Arm | Pin | Admission status |
+|---|---|---|
+| RENKIN | current `main` at the measured commit, after PR #299 and the SA-precompute fix land | pending those merges (#298 merged) |
+| AiZynthFinder | `4.4.1` (unchanged; still the latest release) | image recipe already built and digest-pinned |
+| Syntheseus | `0.9.0` | **not admissible yet** — see below |
+| SynPlanner | `1.7.0` | arm IDs in `scripts/*` still say `1.6.0`; needs a re-pin and an export-surface re-check |
+
+Resolver check run 2026-12-09 in a clean venv: `syntheseus==0.9.0` and
+`synplanner==1.7.0` both resolve with no conflicts (`syntheseus 0.9.0` pulls
+rdkit 2026.9.3, numpy 2.5.5, networkx 3.7, omegaconf 2.4.0).
+
+`syntheseus 0.9.0` is outside the interval `renkin[syntheseus]` declares and
+verifies (`>=0.7.2,<=0.8.0`, deliberately capped — see the comment in
+`pyproject.toml` and `docs/design/syntheseus-0.8-compatibility-spike.md`).
+Running it as a formal arm requires a 0.9 compatibility spike and an exact-version
+CI entry first. Until then its cells are `not_measured`; "verified" and "probably
+still works" are not the same claim.
+
+### RENKIN configuration must be pinned explicitly
+
+PR #298 (merged) makes the ring-context guard default to `conservative` for the
+shipped template corpora. The archived 2026-09 numbers were measured with no guard,
+because the adapter passed no policy at all. Both arms therefore state the
+policy on the command line:
+
+- Arm N (native public configuration): `--ring-context-policy conservative`,
+  which is what a user of the shipped binary now reproduces.
+- Secondary ablation: `--ring-context-policy disabled`, reported separately.
+
+The #66 500-target ablation found no significant difference between them
+(−0.8 pt, 95% CI [−1.6, −0.2], p=0.125), so this is a reproducibility
+requirement, not an expected gain.
+
+### What a speed metric can and cannot say here
+
+Per-target metrics recorded under both the shared stock (Arm S) and each
+tool's own default stock (Arm N): solve rate, planning p50/p95, peak RSS with
+its measurement method, and timeouts. `scripts/four_tool_report.py` already
+emits all four.
+
+Time to first route is **not** currently a cross-tool metric. No competitor
+arm instruments it, and a batch wrapper can only observe per-target wall clock
+from process start to exit. Reporting it for RENKIN alone, or inferring it from
+total elapsed time, would be exactly the substitution this protocol's Arm L
+section forbids. It is reported as a RENKIN-internal receipt, with the other
+three arms recorded as `not_measured`, unless and until each tool's runner is
+instrumented to emit it.
+
+Consequently the strongest speed statement this protocol can support is a
+paired per-target planning-time comparison restricted to the targets a given
+pair of tools both solve, under one named configuration, cohort, stock and
+budget. It cannot support an unconditional "fastest" claim, because a tool
+that solves few targets is only timed on the easy ones it does solve — the
+2026-09 latency figure (−4,990 ms) was conditional on 32 of 690 targets.
+A whole-cohort speed ranking needs a matched latency protocol that this
+document does not yet define.
+
+### Methodology choices a competitor would attack
+
+Recorded in the manifest and stated in the report body, not defended in a
+footnote:
+
+1. **Stock definition.** RENKIN's shared stock is its own frozen identity set.
+   Converting it into each tool's native representation changes what "in stock"
+   means per tool; the Arm N default-stock run exists so the comparison does not
+   rest on that conversion alone.
+2. **Template and model asymmetry.** The arms do not share a reaction model.
+   This is an end-to-end user-reproducible comparison, not an engine comparison.
+3. **Timeout.** A 31 s cap favours whichever tool front-loads cheap routes.
+   The cap, the grace period and the timeout counts per arm are all reported.
+4. **Thread count and resource ceiling.** The 2026-09 run enforced 8 CPU /
+   6 GiB inside Docker with networking disabled. Any re-run on different
+   hardware is a new baseline, not a continuation, and the enforcement method
+   must be recorded.
+5. **Who configured the competitor.** Each competitor arm uses a documented,
+   publicly obtainable configuration fixed before the run, and the report links
+   the exact recipe so a third party can dispute it.
+
+### The timing fields are not yet comparable across arms
+
+Audited 2026-12-09 against the current adapters. `planning_elapsed_ms` is
+populated with a different bracket in each arm, and
+`scripts/four_tool_report.py` prints all of them in one p50/p95 column:
+
+| Arm | What `planning_elapsed_ms` currently holds |
+|---|---|
+| RENKIN (`compare_renkin_adapter.py`) | nothing — the adapter passes neither `--search-stats` nor `--first-route-stats`, so no planner-only timer is captured |
+| AiZynthFinder (`compare_aizynthfinder_adapter.py`) | nothing — its self-reported `search_time` is kept in `tool_specific` with a warning that it is a tool-defined lifecycle, not a common metric |
+| Syntheseus (`run_syntheseus_target.py`) | an in-process timer that excludes interpreter start and imports but **includes** torch model load, stock load and search construction |
+| SynPlanner (`run_synplanner_target.py`) | the whole subprocess wall clock, including interpreter start, model load and gzip export |
+
+Differencing those is the substitution the Arm L section forbids. Each arm
+must therefore set `cold_start_elapsed_ms` (process start to just before the
+planner call), `planning_elapsed_ms` (the planner call only), and
+`total_elapsed_ms` (whole wrapper), and declare its bracket as
+`tool_specific.<tool>.timing_bracket`.
+
+`scripts/four_tool_report.py` now enforces this rather than trusting the
+reader: its `planning_time_comparability` block is `comparable_across_arms:
+false` unless every arm reporting a planning time declares exactly one and the
+same bracket, and the Markdown table carries the bracket per row plus a warning
+line above it when they disagree. The Syntheseus arm now reports cold start
+separately from the planner call, and the SynPlanner arm reports its
+whole-subprocess figure as `total_elapsed_ms` instead of labelling it planning
+time. RENKIN's `--search-stats` whole-search timer is recorded the way the
+AiZynthFinder arm already records its `search_time`: a tool-defined lifecycle in
+`tool_specific`, not a common metric.
+
+A planner-only timer is obtainable from every arm, at differing resolution:
+RENKIN `search_stats.search_elapsed_ms`, SynPlanner's `tree_search_stats.csv`
+`search_time` (0.1 s resolution), AiZynthFinder's `search_time`, and an
+in-process timer for Syntheseus. But each of the four defines its own
+lifecycle, so they are reported side by side with their definitions and are
+not differenced.
+
+### Why end-to-end cost is not a speed claim
+
+The formal adapters run one process per target for every arm, including
+RENKIN, so the harness is symmetric. It also means all four pay their
+initialization 500 times. RENKIN's initialization is a Rust binary loading
+templates and stock; the Syntheseus and SynPlanner arms load torch models.
+Per-target `total_elapsed_ms` is therefore a fair and genuinely comparable
+number, but what it mostly measures is cold start.
+
+That is deployment cost, which this protocol already says must not be
+narrated as an inference-speed claim. A speed claim needs the warm-worker arm
+the Arm L section describes — initialization once, many targets planned — for
+all four tools. The harness has no warm-worker path for the competitor arms
+today (`compare_renkin_batch.py` is a RENKIN-only throughput arm and states
+that it does not claim latency comparability). Building that path is a
+prerequisite for any "faster" headline, not a refinement of one.
+
+### Agreed sequencing (2026-12-09)
+
+The solve-rate re-run on current versions is the near-term deliverable, with
+speed carried only as a qualified note naming its bracket and its conditioning.
+The warm-worker arms are built in parallel, not as a gate in front of it. The
+headline solve-rate numbers are still measured after PR #299 and the
+SA-precompute fix land.
+
+### The fixed 500 is not eligible for the re-run
+
+Checked 2026-12-09 against the in-repo frozen manifests and the 2026-09-16 r2
+artifacts.
+
+`docs/benchmark/phase55-independent-test-selection.md` already records that the
+first 50 results of freeze `phase55-test-candidate-20260912-003` were viewed
+before final candidate selection, and states that neither the remaining 450 nor
+a replacement 500 is automatically eligible. Reusing that cohort, or its
+unobserved remainder, for the four-tool re-run is therefore ruled out by the
+registration that governs it, not by a new judgement here.
+
+The three in-repo freezes (`-001`, `-002`, `-003`) hold the same 500 target IDs
+and differ only in manifest ordering, so picking among them changes nothing
+about eligibility.
+
+A new cohort has to be frozen. Measured exclusion arithmetic over the frozen
+source list (`data/comparison/sample_full_sorted.jsonl`, 4,903 rows):
+
+| Excluded identity set | Rows |
+|---|---:|
+| The three frozen 500-target candidate cohorts (same 500 IDs) | 500 |
+| `results_100`, `results_500` and the formal-200 paired tables | 700 |
+| The 2026-09-16 r2 cohort | 690 |
+| **Eligible rows remaining after all of the above** | **3,281** |
+
+The r2 cohort has zero overlap with the frozen 500 and 68 IDs in common with
+the historical paired tables. A fresh 500-target cohort is comfortably
+feasible.
+
+The r2 artifacts are not in the repository (`/artifacts/` is git-ignored), so
+the exclusion input for a new freeze lives on the machine that ran the
+2026-09 comparison.
+
+### Gate order before the new cohort is frozen
+
+The selection document fixes the order, and it is not the order the re-run
+would naturally take:
+
+1. register how the freeze-003 50-row exposure is handled;
+2. justify N with an outcome-blind power analysis
+   (`scripts/phase55_mcnemar_power.py`, which accepts only development-derived
+   discordance probabilities and refuses TEST rows);
+3. then create and freeze a new cohort excluding every exposed identity.
+
+Step 2 needs a VAL-derived estimate of the two discordant outcome
+probabilities for the current configurations, which means running the
+competitor arms on VAL. So the cohort cannot be frozen before the execution
+host exists; the freeze is not host-free preparation that can run ahead.
+
+### The scaffold overlap a competitor will raise first
+
+The r2 cohort's own provenance audit records it: 253 of its 569 unique
+scaffolds (44.5%) also appear in `data/uspto50k_raw_train_split.jsonl`, with a
+further overlap against the VAL split. The audit returned `eligible` with no
+blockers, and the overlap is a property of the USPTO-50K test split rather
+than of the cohort selection.
+
+It still has to be stated in the report body, because RENKIN's shipped
+templates are extracted from that same train split, and a reviewer can argue
+that scaffold overlap favours a template-based planner over a learned
+one-step model. The honest handling is to report the overlap fraction, and to
+report the solve rate on the non-overlapping scaffold subset as a secondary
+table, rather than to leave the objection to a reader.
+
+### Arm N with a tool's large default stock
+
+AiZynthFinder's default stock is the ~17.4M-molecule ZINC set, so Arm N is not
+simply Arm S with a different file. RENKIN's measured stock-load cost (issue
+#86) is 34.4 s / 141 MiB for 1M lines and 58.2 s / 420 MiB for 5M lines from a
+raw `.smi`, against 0.65 s / 144 MiB from a compiled `.rstock` after a one-off
+34.5 s / 276 MiB compile.
+
+Extrapolated to 17.4M molecules that is roughly a 10-minute, 2.4 GiB load per
+process from `.smi`, a one-off 10-minute, 4.7 GiB compile, and an 11-second,
+2.4 GiB load from `.rstock`. The extrapolation is soft: those measurements used
+synthetic molecules that normalize more cheaply than real ring-rich catalogue
+compounds, real duplicate rates are unknown, and the allocator may not stay
+linear at 17x.
+
+Consequences for this protocol:
+
+- RENKIN's Arm N runs as one compile outside the measured window plus
+  `.rstock` loads inside it. A raw `.smi` load per target would exceed the
+  31 s cap on stock loading alone, which would be a measurement artefact
+  rather than a result. `scripts/compare_run.py` already accepts a `.rstock`
+  path, and the compile and its hash go in the run manifest.
+- Even with `.rstock`, roughly 11 s of a 31 s per-target budget is stock load.
+  This is the clearest case yet of why per-target `total_elapsed_ms` is
+  deployment cost: under Arm N it is dominated by how each tool loads a large
+  catalogue, not by search. AiZynthFinder reads its stock from a prepared
+  binary file, so the arms differ in load strategy as well as in load cost,
+  and the report states both.
+- Host sizing: a 2.4 GiB resident stock fits a single process under the 6 GiB
+  ceiling but will not support parallel targets, so Arm N with the large stock
+  runs serially. The one-off compile peaks near 4.7 GiB, close enough to the
+  ceiling that it runs outside the enforced container or with a raised limit,
+  recorded either way.

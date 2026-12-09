@@ -288,6 +288,10 @@ def run_one_target(
         "--format",
         "json",
     ]
+    # --search-stats only adds a receipt; it does not change the search. It
+    # gives this arm the same kind of self-reported, tool-defined search timer
+    # the AiZynthFinder arm already records as a diagnostic.
+    argv += ["--search-stats"]
     if config.templates_path:
         argv += ["--templates", config.templates_path]
     if config.bond_index:
@@ -399,12 +403,22 @@ def run_one_target(
 
     def finalize(row: PlannerComparisonRow) -> PlannerComparisonRow:
         tool_specific = dict(row.tool_specific.get("renkin", {}))
-        # Standard-mode JSON has no tool-native whole-search timer. Coverage
-        # stage timers, where emitted, describe stages only and are retained
-        # separately below rather than relabelled as a common metric.
+        # --search-stats carries RENKIN's own whole-search wall clock. It stays
+        # a diagnostic, like AiZynthFinder's search_time: the two brackets are
+        # not the same lifecycle, so neither becomes a common metric. Coverage
+        # stage timers describe stages only and are retained separately below.
+        reported_search_s = tool_specific.get("tool_reported_search_time_s")
+        if not isinstance(reported_search_s, (int, float)) or isinstance(reported_search_s, bool):
+            reported_search_s = None
         tool_specific["timing"] = timing_v1(
             total_elapsed_ms,
             (time.monotonic() - audit_started) * 1000.0,
+            tool_reported_search_time_s=reported_search_s,
+            tool_reported_search_semantics=(
+                "RENKIN search_stats.search_elapsed_ms; tool-defined lifecycle, "
+                "not a common metric"
+                if reported_search_s is not None else None
+            ),
         )
         row.tool_specific = {"renkin": tool_specific}
         return row
@@ -465,6 +479,23 @@ def run_one_target(
         "search_profile": parsed.get("search_profile"),
     }
 
+    # RENKIN's own whole-search wall clock, from --search-stats. Recorded in
+    # seconds under the same key the AiZynthFinder arm uses so timing_v1 marks
+    # it as a tool-defined lifecycle rather than a common metric.
+    search_elapsed_ms = parsed.get("search_stats", {})
+    search_elapsed_ms = (
+        search_elapsed_ms.get("search_elapsed_ms")
+        if isinstance(search_elapsed_ms, dict) else None
+    )
+    search_timer_fields = {
+        "tool_reported_search_time_s": (
+            search_elapsed_ms / 1000.0
+            if isinstance(search_elapsed_ms, (int, float))
+            and not isinstance(search_elapsed_ms, bool)
+            else None
+        ),
+    }
+
     gated_out_candidate_count = None
     gated_out_reasons = None
     if config.spectator_bond_policy == "gated":
@@ -512,6 +543,7 @@ def run_one_target(
                 "diagnostics_source": "single_per_target_cli_call",
                 **cpu_time_tool_specific,
                 **coverage_mode_fields,
+                **search_timer_fields,
             }
         }
         return finalize(PlannerComparisonRow(**row_kwargs))
@@ -570,6 +602,7 @@ def run_one_target(
             "diagnostics_source": "single_per_target_cli_call",
             **cpu_time_tool_specific,
             **coverage_mode_fields,
+            **search_timer_fields,
         }
     }
 

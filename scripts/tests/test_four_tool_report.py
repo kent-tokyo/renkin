@@ -15,6 +15,12 @@ def row(tool, target, strict, elapsed):
     )
 
 
+def bracketed_row(tool, target, elapsed, bracket):
+    record = row(tool, target, True, elapsed)
+    record.tool_specific = {tool: {"timing_bracket": bracket}}
+    return record
+
+
 class FourToolReportTests(unittest.TestCase):
     def test_wilson_handles_no_trials(self):
         self.assertIsNone(wilson_interval(0, 0))
@@ -60,6 +66,50 @@ class FourToolReportTests(unittest.TestCase):
         self.assertEqual(comparison["difference_left_minus_right"], -0.5)
         self.assertEqual(len(comparison["paired_bootstrap_95"]), 2)
         self.assertEqual(comparison["mcnemar_exact_two_sided_p"], 1.0)
+
+    def test_planning_times_are_not_comparable_without_a_declared_bracket(self):
+        payload = summarize([row("renkin", "t0", True, 10), row("aizynthfinder", "t0", True, 20)])
+        comparability = payload["planning_time_comparability"]
+        self.assertFalse(comparability["comparable_across_arms"])
+        self.assertEqual(
+            comparability["arms_without_a_declared_bracket"],
+            ["aizynthfinder:aizynthfinder-arm", "renkin:renkin-arm"],
+        )
+        self.assertIn("not comparable across arms", render_markdown(payload))
+
+    def test_planning_times_are_not_comparable_when_brackets_differ(self):
+        left = bracketed_row("renkin", "t0", 10, "planner_call_only")
+        right = bracketed_row("synplanner", "t0", 20, "whole_process_not_planner_only")
+        comparability = summarize([left, right])["planning_time_comparability"]
+        self.assertFalse(comparability["comparable_across_arms"])
+        self.assertEqual(comparability["arms_without_a_declared_bracket"], [])
+        self.assertEqual(
+            comparability["declared_brackets"],
+            ["planner_call_only", "whole_process_not_planner_only"],
+        )
+        self.assertIn("bracket planning time differently", comparability["reason"])
+
+    def test_planning_times_are_comparable_under_one_shared_bracket(self):
+        payload = summarize([
+            bracketed_row("renkin", "t0", 10, "planner_call_only"),
+            bracketed_row("syntheseus", "t0", 20, "planner_call_only"),
+        ])
+        comparability = payload["planning_time_comparability"]
+        self.assertTrue(comparability["comparable_across_arms"])
+        self.assertIsNone(comparability["reason"])
+        self.assertNotIn("not comparable across arms", render_markdown(payload))
+
+    def test_an_arm_reporting_no_planning_time_does_not_block_comparability(self):
+        untimed = FourToolRecord(
+            target_id="t0", target_smiles="CCO", sample_rank=0, tool="aizynthfinder",
+            arm_id="aizynthfinder-arm", run_status="completed", route_found=True,
+        )
+        payload = summarize([bracketed_row("renkin", "t0", 10, "planner_call_only"), untimed])
+        comparability = payload["planning_time_comparability"]
+        self.assertTrue(comparability["comparable_across_arms"])
+        self.assertEqual(
+            comparability["arms_reporting_planning_time"], ["renkin:renkin-arm"]
+        )
 
 
 if __name__ == "__main__":

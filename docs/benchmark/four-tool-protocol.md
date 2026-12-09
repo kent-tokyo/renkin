@@ -187,7 +187,7 @@ RENKIN `1.0.7` and AiZynthFinder `4.4.1` and predates three RENKIN releases.
 
 | Arm | Pin | Admission status |
 |---|---|---|
-| RENKIN | current `main` at the measured commit, after PR #299 and the SA-precompute fix land | pending those merges |
+| RENKIN | current `main` at the measured commit, after PR #299 and the SA-precompute fix land | pending those merges (#298 merged) |
 | AiZynthFinder | `4.4.1` (unchanged; still the latest release) | image recipe already built and digest-pinned |
 | Syntheseus | `0.9.0` | **not admissible yet** — see below |
 | SynPlanner | `1.7.0` | arm IDs in `scripts/*` still say `1.6.0`; needs a re-pin and an export-surface re-check |
@@ -205,8 +205,8 @@ still works" are not the same claim.
 
 ### RENKIN configuration must be pinned explicitly
 
-PR #298 makes the ring-context guard default to `conservative` for the shipped
-template corpora. The archived 2026-09 numbers were measured with no guard,
+PR #298 (merged) makes the ring-context guard default to `conservative` for the
+shipped template corpora. The archived 2026-09 numbers were measured with no guard,
 because the adapter passed no policy at all. Both arms therefore state the
 policy on the command line:
 
@@ -389,3 +389,37 @@ that scaffold overlap favours a template-based planner over a learned
 one-step model. The honest handling is to report the overlap fraction, and to
 report the solve rate on the non-overlapping scaffold subset as a secondary
 table, rather than to leave the objection to a reader.
+
+### Arm N with a tool's large default stock
+
+AiZynthFinder's default stock is the ~17.4M-molecule ZINC set, so Arm N is not
+simply Arm S with a different file. RENKIN's measured stock-load cost (issue
+#86) is 34.4 s / 141 MiB for 1M lines and 58.2 s / 420 MiB for 5M lines from a
+raw `.smi`, against 0.65 s / 144 MiB from a compiled `.rstock` after a one-off
+34.5 s / 276 MiB compile.
+
+Extrapolated to 17.4M molecules that is roughly a 10-minute, 2.4 GiB load per
+process from `.smi`, a one-off 10-minute, 4.7 GiB compile, and an 11-second,
+2.4 GiB load from `.rstock`. The extrapolation is soft: those measurements used
+synthetic molecules that normalize more cheaply than real ring-rich catalogue
+compounds, real duplicate rates are unknown, and the allocator may not stay
+linear at 17x.
+
+Consequences for this protocol:
+
+- RENKIN's Arm N runs as one compile outside the measured window plus
+  `.rstock` loads inside it. A raw `.smi` load per target would exceed the
+  31 s cap on stock loading alone, which would be a measurement artefact
+  rather than a result. `scripts/compare_run.py` already accepts a `.rstock`
+  path, and the compile and its hash go in the run manifest.
+- Even with `.rstock`, roughly 11 s of a 31 s per-target budget is stock load.
+  This is the clearest case yet of why per-target `total_elapsed_ms` is
+  deployment cost: under Arm N it is dominated by how each tool loads a large
+  catalogue, not by search. AiZynthFinder reads its stock from a prepared
+  binary file, so the arms differ in load strategy as well as in load cost,
+  and the report states both.
+- Host sizing: a 2.4 GiB resident stock fits a single process under the 6 GiB
+  ceiling but will not support parallel targets, so Arm N with the large stock
+  runs serially. The one-off compile peaks near 4.7 GiB, close enough to the
+  ceiling that it runs outside the enforced container or with a raised limit,
+  recorded either way.

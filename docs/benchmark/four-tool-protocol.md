@@ -187,7 +187,7 @@ RENKIN `1.0.7` and AiZynthFinder `4.4.1` and predates three RENKIN releases.
 
 | Arm | Pin | Admission status |
 |---|---|---|
-| RENKIN | current `main` at the measured commit, after PR #299 and the SA-precompute fix land | pending those merges (#298 merged) |
+| RENKIN | current `main` at the measured commit, with PR #299 and PR #302 included | preconditions met; #298, #299, #300, #302 merged |
 | AiZynthFinder | `4.4.1` (unchanged; still the latest release) | image recipe already built and digest-pinned |
 | Syntheseus | `0.9.0` | **not admissible yet** — see below |
 | SynPlanner | `1.7.0` | arm IDs in `scripts/*` still say `1.6.0`; needs a re-pin and an export-surface re-check |
@@ -312,18 +312,30 @@ number, but what it mostly measures is cold start.
 That is deployment cost, which this protocol already says must not be
 narrated as an inference-speed claim. A speed claim needs the warm-worker arm
 the Arm L section describes — initialization once, many targets planned — for
-all four tools. The harness has no warm-worker path for the competitor arms
-today (`compare_renkin_batch.py` is a RENKIN-only throughput arm and states
-that it does not claim latency comparability). Building that path is a
-prerequisite for any "faster" headline, not a refinement of one.
+all four tools. That path now exists: PR #301 added Arm L-W
+(`docs/benchmark/arm-l-warm-worker-protocol.md`, `scripts/warm_arm_*.py`) with
+one warm runner per tool, and it declares the single shared
+`warm_planner_call_only` bracket that the comparability check requires.
+`compare_renkin_batch.py` remains a RENKIN-only throughput arm that does not
+claim latency comparability, and is not the warm arm.
+
+So a speed headline is no longer blocked on harness work. It is blocked only
+on measurement, under the same host and cohort gates as the solve-rate run.
 
 ### Agreed sequencing (2026-12-09)
 
 The solve-rate re-run on current versions is the near-term deliverable, with
 speed carried only as a qualified note naming its bracket and its conditioning.
-The warm-worker arms are built in parallel, not as a gate in front of it. The
-headline solve-rate numbers are still measured after PR #299 and the
-SA-precompute fix land.
+The warm-worker arms are built in parallel, not as a gate in front of it.
+
+Both RENKIN-side preconditions have since landed: PR #299 (derive precursors
+once per distinct product graph) and PR #302 (compute only the ring terms
+`sa_score` reads) are in `main`. On the fixed 100-target corpus that is +1.2%
+total and -3.6% p95 against v1.0.13, with routes byte-identical. The residual
+p50 gap is attributed to chematic upstream rather than to RENKIN, so it will
+not move before these runs; it is reported as a known limitation and not
+waited on. The exact measured commit goes in the run manifest, as this
+protocol already requires.
 
 ### The fixed 500 is not eligible for the re-run
 

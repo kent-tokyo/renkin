@@ -1,6 +1,123 @@
-use chematic::chem::{molecular_weight, sa_score};
+use chematic::chem::RingBundle;
+use chematic::chem::molecular_weight;
+use chematic::chem::sa_score::sa_score_with_bundle;
+use chematic::core::{AtomIdx, BondIdx};
+use chematic::perception::{all_ring_list, find_sssr};
+use rustc_hash::FxHashSet;
 
 use crate::chem_env::Molecule;
+
+/// Synthetic Accessibility Score, bit-identical to `chematic::chem::sa_score`.
+///
+/// `chematic::chem::sa_score` builds a full [`chematic::chem::ring_bundle`]
+/// but its complexity term reads only three fields: `ring_count`,
+/// `num_spiro_atoms` and `num_bridgehead_atoms`. Since chematic 1.2/1.3 the
+/// bundle also runs the RDKit-profile rotatable-bond and HBA SMARTS
+/// matchers, which made every SA call roughly twice as expensive and
+/// doubled the search's SA precompute stage. This builds only the three
+/// fields the score uses, exactly as `ring_bundle` computes them, and hands
+/// the rest to chematic's own `sa_score_with_bundle` so the fragment table
+/// and the formula stay upstream's.
+///
+/// `tests/sa_score_parity.rs` checks bit-for-bit equality against
+/// `chematic::chem::sa_score` on a fixed corpus, so a chematic upgrade that
+/// starts reading another bundle field fails loudly instead of drifting.
+pub fn sa_score(mol: &Molecule) -> f64 {
+    sa_score_with_bundle(mol, &sa_ring_bundle(mol))
+}
+
+/// The subset of [`chematic::chem::ring_bundle`] that `sa_score_with_bundle`
+/// reads. Every other field is zero and must not be used.
+fn sa_ring_bundle(mol: &Molecule) -> RingBundle {
+    let ring_count = find_sssr(mol).rings().len();
+    let rings = all_ring_list(mol);
+    RingBundle {
+        ring_count,
+        ring_system_count: 0,
+        aromatic_ring_count: 0,
+        num_aliphatic_rings: 0,
+        num_saturated_rings: 0,
+        num_aromatic_heterocycles: 0,
+        num_aliphatic_heterocycles: 0,
+        num_saturated_heterocycles: 0,
+        num_spiro_atoms: num_spiro_atoms_from(mol, &rings),
+        num_bridgehead_atoms: num_bridgehead_atoms_from(mol, &rings),
+        rotatable_bond_count: 0,
+        hba_count: 0,
+        fraction_rotatable_bonds: 0.0,
+    }
+}
+
+/// Same rule as chematic's private `num_spiro_atoms_from`: an atom in two
+/// rings of `all_ring_list` that share only that atom.
+fn num_spiro_atoms_from(mol: &Molecule, rings: &[Vec<AtomIdx>]) -> usize {
+    mol.atoms()
+        .filter(|(idx, _)| {
+            let member: Vec<_> = rings.iter().filter(|r| r.contains(idx)).collect();
+            if member.len() < 2 {
+                return false;
+            }
+            (0..member.len()).any(|i| {
+                (i + 1..member.len())
+                    .any(|j| member[i].iter().filter(|a| member[j].contains(a)).count() == 1)
+            })
+        })
+        .count()
+}
+
+/// Same rule as chematic's private `num_bridgehead_atoms_from` over
+/// `all_ring_list` (the ring set `ring_bundle` uses; the public
+/// `num_bridgehead_atoms` uses RDKit's SSSR order instead and can differ).
+fn num_bridgehead_atoms_from(mol: &Molecule, rings: &[Vec<AtomIdx>]) -> usize {
+    let bond_lists: Vec<Vec<BondIdx>> = rings
+        .iter()
+        .map(|r| {
+            let mut bonds: Vec<BondIdx> = (0..r.len())
+                .filter_map(|i| {
+                    mol.bond_between(r[i], r[(i + 1) % r.len()])
+                        .map(|(bidx, _)| bidx)
+                })
+                .collect();
+            bonds.sort_unstable_by_key(|b| b.0);
+            bonds
+        })
+        .collect();
+
+    let mut bridgeheads: FxHashSet<AtomIdx> = FxHashSet::default();
+    for i in 0..rings.len() {
+        for j in (i + 1)..rings.len() {
+            let mut shared: Vec<BondIdx> = Vec::new();
+            let (mut a, mut b) = (0usize, 0usize);
+            while a < bond_lists[i].len() && b < bond_lists[j].len() {
+                match bond_lists[i][a].0.cmp(&bond_lists[j][b].0) {
+                    std::cmp::Ordering::Equal => {
+                        shared.push(bond_lists[i][a]);
+                        a += 1;
+                        b += 1;
+                    }
+                    std::cmp::Ordering::Less => a += 1,
+                    std::cmp::Ordering::Greater => b += 1,
+                }
+            }
+            if shared.len() < 2 {
+                continue;
+            }
+            for &atom in rings[i].iter().filter(|x| rings[j].contains(x)) {
+                let incident = shared
+                    .iter()
+                    .filter(|&&bidx| {
+                        let bond = mol.bond(bidx);
+                        bond.atom1 == atom || bond.atom2 == atom
+                    })
+                    .count();
+                if incident == 1 {
+                    bridgeheads.insert(atom);
+                }
+            }
+        }
+    }
+    bridgeheads.len()
+}
 
 /// h(n): admissible heuristic for remaining synthesis cost.
 ///

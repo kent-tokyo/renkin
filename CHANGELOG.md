@@ -56,6 +56,14 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Search SA-score scoring is about twice as fast again. Since chematic
+  1.2/1.3, `sa_score` builds a full ring descriptor bundle that now also runs
+  the RDKit-profile rotatable-bond and HBA SMARTS matchers, none of which the
+  score uses; this doubled the SA precompute stage after v1.0.14. RENKIN now
+  computes only the three ring terms the score reads and keeps chematic's
+  formula, so scores are bit-identical (`tests/sa_score_parity.rs`). On the
+  100-target speed benchmark, SA precompute drops from 7.3s to 4.1s and p95
+  from 671ms to 618ms (v1.0.13: 628ms), with identical routes.
 - Repair the `rust-coverage` CI gate, which had been failing on every branch
   (including dependency-only PRs) since the runners moved to rustc 1.100:
   the pinned `cargo-llvm-cov` 0.8.7 mis-measures that toolchain's profiling

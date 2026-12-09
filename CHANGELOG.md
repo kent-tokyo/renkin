@@ -8,6 +8,18 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Add `renkin.audit_route_file(path, ...)` and `renkin.read_route_text(path)`
+  to the Python package, so a planner's output file can be audited by path
+  instead of only as a string. Gzip is detected from the leading bytes rather
+  than the extension, which covers `aizynthcli --output out.json.gz` and
+  SynPlanner's `results.json.gz` as written; regular files only, no symlinks,
+  and the same 64 MiB ceiling `renkin audit-route` applies before and after
+  decompression. Pure Python over the unchanged `audit_route`: no audit
+  behavior changes, and a gzipped file and a decompressed copy of it audit to
+  identical reports, `audit_manifest.input_sha256` included.
+
 ### Changed
 
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`

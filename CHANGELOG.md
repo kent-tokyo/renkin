@@ -15,11 +15,12 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Read these before upgrading a pipeline whose outputs you compare across
 versions.
 
-- **Route output can change for `--templates` runs on the shipped template
-  corpus.** The ring-context guard now defaults to `conservative` when the
-  loaded templates are the corpus the embedded sidecar was generated from
-  (Issue #72, see *Changed*). Pass `--ring-context-policy disabled` to get the
-  1.0.15 behaviour. Runs on the built-in rules, and `--templates` runs on any
+- **Route output can change for runs on the shipped template corpus.** The
+  ring-context guard now defaults to `conservative` when the loaded templates
+  (CLI `--templates`, Python `find_routes(templates_path=...)`) are the corpus
+  the embedded sidecar was generated from (Issue #72, see *Changed*). Pass
+  `--ring-context-policy disabled` (Python: `ring_context_policy="disabled"`)
+  to get the 1.0.15 behaviour. Runs on the built-in rules, and runs on any
   other template file, are unaffected.
 - **Constrained searches can return more, and different, routes.** Route
   constraints are now enforced inside the search, so a rejected route no

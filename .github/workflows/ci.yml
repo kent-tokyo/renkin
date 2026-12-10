@@ -130,6 +130,10 @@ jobs:
         # to resolve via a repo-relative path. Same discover convention as
         # the reranker-tests job above, scoped to just this file.
         run: python3 -m unittest discover -s scripts/tests -p "test_python_coverage_mode.py" -v
+      - name: Ring-context guard Python tests (from repo checkout, Issue #72)
+        # Needs data/templates_extracted.smi via a repo-relative path, so it
+        # runs from the repo root like the coverage-mode step above.
+        run: python3 -m unittest discover -s scripts/tests -p "test_python_ring_context.py" -v
       - name: Audit-route Python tests (from repo checkout, v0.29.0 PR2)
         # Same reasoning as the coverage-mode step above: needs the repo
         # root as cwd (its own CLI/Python parity check spawns

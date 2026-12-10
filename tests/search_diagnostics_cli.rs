@@ -759,6 +759,22 @@ fn search_stats_reports_the_strategy_that_ran() {
     ]);
     assert_eq!(a_star["search_stats"]["strategy"], "a_star");
 
+    // The reported name round-trips: the string `search_stats.strategy`
+    // prints is accepted by `--search-strategy` as is, and the older
+    // `a-star` spelling still works as an alias.
+    for spelling in ["a_star", "a-star"] {
+        let echoed = run(&[
+            "--target",
+            "CC(=O)Oc1ccccc1C(=O)O",
+            "--depth",
+            "3",
+            "--search-stats",
+            "--search-strategy",
+            spelling,
+        ]);
+        assert_eq!(echoed["search_stats"]["strategy"], "a_star", "{spelling}");
+    }
+
     let beam = run(&[
         "--target",
         "CC(=O)Oc1ccccc1C(=O)O",
@@ -795,5 +811,5 @@ fn search_strategy_must_agree_with_beam_width() {
     );
 
     let unknown = run_failure(&["--target", "CCO", "--search-strategy", "mcts"]);
-    assert!(unknown.contains("must be a-star or beam"), "{unknown}");
+    assert!(unknown.contains("must be a_star or beam"), "{unknown}");
 }

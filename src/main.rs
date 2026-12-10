@@ -884,8 +884,9 @@ fn run_search_cli(args: &[String]) -> Result<()> {
              measured on 100 USPTO targets, the unlimited default did 64x the frontier \
              expansions and took 11x the wall time to return the same routes for the \
              same targets\n  \
-             --search-strategy <a-star|beam>  Assert which frontier discipline this run \
-             uses; must agree with --beam-width (0 = a-star, >0 = beam). Reporting and \
+             --search-strategy <a_star|beam>  Assert which frontier discipline this run \
+             uses; must agree with --beam-width (0 = a_star, >0 = beam). The same name \
+             search_stats.strategy reports; a-star is accepted as an alias. Reporting and \
              validation only -- it never changes which strategy runs\n  \
              --building-blocks  Path to .smi file of commercial starting materials\n  \
              --templates        Path to extracted SMIRKS templates file (tab-separated)\n  \
@@ -1750,11 +1751,15 @@ fn run_search_cli(args: &[String]) -> Result<()> {
     // strategy runs -- it states the caller's expectation and fails loudly
     // when the two disagree, so a script that means to run a beam cannot
     // silently run unlimited A* because a `--beam-width` was dropped.
+    // The canonical name is `a_star`, the spelling `search_stats.strategy`,
+    // `renkin capabilities` and the MCP contract report, so a value read
+    // from any output can be passed straight back. `a-star` is still
+    // accepted as an alias.
     match search_strategy_arg.as_deref() {
         None => {}
-        Some("a-star") if beam_width != 0 => {
+        Some("a_star" | "a-star") if beam_width != 0 => {
             bail!(
-                "--search-strategy a-star requires --beam-width 0 (got {beam_width}); \
+                "--search-strategy a_star requires --beam-width 0 (got {beam_width}); \
                  a positive width is the beam strategy"
             );
         }
@@ -1764,8 +1769,8 @@ fn run_search_cli(args: &[String]) -> Result<()> {
                  A* frontier"
             );
         }
-        Some("a-star" | "beam") => {}
-        Some(other) => bail!("--search-strategy must be a-star or beam, got {other:?}"),
+        Some("a_star" | "a-star" | "beam") => {}
+        Some(other) => bail!("--search-strategy must be a_star or beam, got {other:?}"),
     }
     if beam_diversity_retry && (beam_width == 0 || beam_diversity_slots == 0) {
         bail!(
@@ -3076,7 +3081,7 @@ fn run_capabilities(args: &[String]) -> Result<()> {
             "max_beam_width": search::MAX_BEAM_WIDTH,
             "max_candidate_trace": search::MAX_CANDIDATE_TRACE,
             "search_modes": ["standard", "coverage", "recovery"],
-            "search_strategies": ["a-star", "beam"],
+            "search_strategies": ["a_star", "beam"],
             "cooperative_cancel": false,
             "coverage_stage2_timeout": true,
             "standard_time_limit": true,

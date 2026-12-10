@@ -8,6 +8,35 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.16] - 2026-12-10 "Constraint-Aware Search and Bring-Your-Own Models"
+
+### Upgrade notes
+
+Read these before upgrading a pipeline whose outputs you compare across
+versions.
+
+- **Route output can change for runs on the shipped template corpus.** The
+  ring-context guard now defaults to `conservative` when the loaded templates
+  (CLI `--templates`, Python `find_routes(templates_path=...)`) are the corpus
+  the embedded sidecar was generated from (Issue #72, see *Changed*). Pass
+  `--ring-context-policy disabled` (Python: `ring_context_policy="disabled"`)
+  to get the 1.0.15 behaviour. Runs on the built-in rules, and runs on any
+  other template file, are unaffected.
+- **Constrained searches can return more, and different, routes.** Route
+  constraints are now enforced inside the search, so a rejected route no
+  longer uses up a `max_routes` slot (Issue #296, see *Added*). This applies
+  to the CLI `--constraints`, the Python constraint keywords and the MCP
+  `plan_with_constraints` tool. Unconstrained searches are byte-for-byte
+  unchanged.
+- **Rust API:** `SearchConfig` and `SearchStats` gained a public
+  `route_constraints` field. Code that builds either struct with an
+  exhaustive literal must add the field (`..Default::default()` keeps
+  compiling); prior 1.0.x releases have added fields the same way. No public
+  function or type was removed, and every new Python and MCP argument is
+  optional.
+- **Security:** `serde_json` is updated to 1.0.157 for three RustSec
+  advisories (see *Changed*).
+
 ### Added
 
 - Guidance on `--beam-width` / `beam_width`, measured rather than asserted
@@ -187,12 +216,18 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   output can therefore change for the shipped corpus in the same way.
 
 - Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency from 1.2.1 to 1.3.3, keeping the CheMatic-family lockfile entries
-  aligned, and refresh semver-compatible transitive dependencies in
-  `Cargo.lock`. The workspace test suite, clippy, and native, Python,
-  nn-scoring, perf-instrumentation, and WASM build checks pass. No
-  route-coverage or search-speed change is claimed without a fixed benchmark
-  cohort.
+  dependency from 1.0.31 to 1.3.3 (via 1.1.1, 1.2.0 and 1.2.1), keeping the
+  CheMatic-family lockfile entries aligned, and refresh semver-compatible
+  transitive dependencies in `Cargo.lock`. SMARTS hint handling was adapted
+  for 1.1.1's new atom and bond primitives without collapsing unsupported
+  predicates into misleading hints. The workspace test suite, clippy, and
+  native, Python, nn-scoring, perf-instrumentation, and WASM build checks
+  pass. No route-coverage or search-speed change is claimed from the
+  dependency update itself; the measured speed changes are under *Fixed*.
+
+- Update `serde_json` to 1.0.157 in `Cargo.lock`, which resolves
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 reported against
+  1.0.151.
 
 - Update `pyo3` from 0.29 to 0.30 for the Python bindings (no source change).
 
@@ -201,21 +236,6 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Update the standalone `tools/chemical-space-eval` tool from `chematic` 0.11
   to 1.3.3.
-
-- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency from 1.2.0 to 1.2.1, keeping the CheMatic-family lockfile entries
-  aligned. No route-coverage or search-speed change is claimed without a fixed
-  benchmark cohort.
-
-- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency from 1.1.1 to 1.2.0, with all CheMatic-family crates aligned in
-  `Cargo.lock`. The workspace regression suite and native, Python, WASM, and
-  perf-instrumentation build checks pass. This does not establish unchanged
-  route coverage or search speed on a fixed benchmark cohort.
-
-- Update the `chematic` facade, optional `chematic-rxn`, and `renkin-forward`
-  dependency to 1.1.1. Adapt SMARTS hint handling for the new atom and bond
-  primitives without collapsing unsupported predicates into misleading hints.
 
 - Keep invalid reaction products fail-closed when CheMatic now rejects them
   before RENKIN's own integrity checks. Regression tests check the native
@@ -243,6 +263,11 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   this Unreleased section is merged into one heading per change type.
 
 ### Fixed
+
+- The published crate could not be built: the ring-context sidecar the
+  binary embeds (`data/ring_context_metadata_500.json`) was still listed in
+  the package `exclude` list, so `cargo publish` failed to verify the
+  tarball. The file (313 KB) now ships with the crate.
 
 - Search speed: `apply_retro` no longer derives precursors once per reaction
   match, only once per distinct product graph. chematic 1.0.31 began

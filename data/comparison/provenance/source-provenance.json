@@ -1,0 +1,6 @@
+{
+  "source_file": "data/comparison/sample_full_sorted.jsonl",
+  "source_split": "test",
+  "ordered_list_sha256": "572f7796f3aec07c85f9487c99803cff491623a59b1258e1e77a774a8c838ce8",
+  "note": "The ordered source list is the canonical USPTO-50K TEST candidate list used for Phase 55 cohort sampling."
+}

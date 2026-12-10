@@ -1,0 +1,20 @@
+{
+  "extraction_error_count": 0,
+  "extractor_sha256": "42599e3ca4d784773fc979e5c2d357694f40d3db190e76a4e62b0d32fee04e9d",
+  "output_path": "data/templates_extracted_5000.smi",
+  "output_sha256": "7e0d105d736ffc264c1e286ff4fc7497ad913b61b4fa15555afc465dca05231e",
+  "output_template_count": 5000,
+  "raw_unique_template_count": 10553,
+  "reactant_radius": 1,
+  "reaction_count": 40008,
+  "schema_version": 1,
+  "simplified_unique_template_count": 9974,
+  "source": {
+    "dataset_id": "bisectgroup/USPTO_50K",
+    "kind": "huggingface_dataset",
+    "revision": "08a575f0546b2be57242997fd45f684d6814d5a9",
+    "revision_resolution": "user-provided",
+    "split": "train"
+  },
+  "top_n_requested": 5000
+}

@@ -15,6 +15,9 @@ reads a route export off disk -- gzip-compressed or not -- before
 calling it.
 """
 
+from collections.abc import Callable
+from typing import Any
+
 from .audit_report import (
     AuditedStep as AuditedStep,
     AuditFinding as AuditFinding,
@@ -84,6 +87,13 @@ def find_routes(
     max_tree_size: int | None = None,
     priority_templates: list[str] | None = None,
     search_stats: bool = False,
+    retro_generator: Callable[..., Any] | None = None,
+    retro_generator_slots: int = 0,
+    retro_generator_id: str = "python-callable",
+    retro_generator_version: str = "unversioned",
+    retro_generator_sha256: str | None = None,
+    ring_context_policy: str | None = None,
+    ring_context_sidecar_path: str | None = None,
 ) -> str: ...
 def expand(
     target: str,

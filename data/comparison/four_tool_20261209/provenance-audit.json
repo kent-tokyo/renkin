@@ -1,0 +1,75 @@
+{
+  "blockers": [],
+  "cohort_size": 690,
+  "eligible": true,
+  "manifest": {
+    "path": "data/comparison/four_tool_20261209/cohort-candidate.json",
+    "sha256": "d1e00e5717212ed1d6999a1a82201422703b949c1062fe3ec2bbcb54d34417fa"
+  },
+  "overlaps": [],
+  "provenance_status": "audited",
+  "scaffold_overlaps": [
+    {
+      "cohort_unique_scaffolds": 592,
+      "path": "/mnt/user-data/uploads/renkin_data/data/uspto50k_raw_train_split.jsonl",
+      "shared_scaffold_count": 256,
+      "shared_scaffold_fraction_of_cohort": 0.43243243243243246,
+      "split_unique_scaffolds": 22512
+    },
+    {
+      "cohort_unique_scaffolds": 592,
+      "path": "/mnt/user-data/uploads/renkin_data/data/uspto50k_raw_val_split.jsonl",
+      "shared_scaffold_count": 115,
+      "shared_scaffold_fraction_of_cohort": 0.19425675675675674,
+      "split_unique_scaffolds": 3668
+    },
+    {
+      "cohort_unique_scaffolds": 592,
+      "path": "/mnt/user-data/uploads/renkin_data/data/uspto50k_raw_test_split.jsonl",
+      "shared_scaffold_count": 591,
+      "shared_scaffold_fraction_of_cohort": 0.9983108108108109,
+      "split_unique_scaffolds": 3585
+    }
+  ],
+  "source_provenance": [
+    {
+      "ordered_list_sha256": "572f7796f3aec07c85f9487c99803cff491623a59b1258e1e77a774a8c838ce8",
+      "path": "data/comparison/provenance/source-provenance.json",
+      "sha256": "000f8306a2777dfa8b5a96bf32f784d4c76f08db6706a7617f83633228f12341",
+      "split_values": [
+        "test"
+      ]
+    }
+  ],
+  "split_checks": [
+    {
+      "parseable_products": 39736,
+      "path": "/mnt/user-data/uploads/renkin_data/data/uspto50k_raw_train_split.jsonl",
+      "rows": 19847,
+      "sha256": "0b90e5c5782e29d40aaa1b2968fe52b3149640cead5512158851ea4b9c6a5c6b"
+    },
+    {
+      "parseable_products": 4993,
+      "path": "/mnt/user-data/uploads/renkin_data/data/uspto50k_raw_val_split.jsonl",
+      "rows": 4184,
+      "sha256": "ead409ce5053f5ad186ed25b6ef7cf3dc0868d06467cd0a446c8ea85f7622f46"
+    },
+    {
+      "parseable_products": 5003,
+      "path": "/mnt/user-data/uploads/renkin_data/data/uspto50k_raw_test_split.jsonl",
+      "rows": 4196,
+      "sha256": "c810404508bbf7a4a5154828c322596c09d0c8c999646616a161271487054550"
+    }
+  ],
+  "training_provenance": [
+    {
+      "ordered_list_sha256": null,
+      "path": "data/comparison/provenance/templates_extracted_5000.smi.manifest.json",
+      "sha256": "dafae64a48702ac63bc0ea8e560e005d93ca6e7850f2da3d372c43c0e0b3b9c5",
+      "split_values": [
+        "train"
+      ]
+    }
+  ],
+  "unparseable_split_products": []
+}

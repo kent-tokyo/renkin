@@ -435,3 +435,16 @@ Consequences for this protocol:
   runs serially. The one-off compile peaks near 4.7 GiB, close enough to the
   ceiling that it runs outside the enforced container or with a raised limit,
   recorded either way.
+
+### Cohort: frozen as `four-tool-20261209-001`
+
+The new cohort required above is frozen. N is 690, not 500: the registered
+development-only alternative puts the sample size for 0.80 power at 690, so 500
+would have been underpowered. Registration, exclusions, audit results and the
+condition under which the freeze stays valid are in
+[`four-tool-cohort-registration-20261209.md`](four-tool-cohort-registration-20261209.md).
+
+The freeze is host-independent, but it is spent as soon as its outcomes are
+observed. The validation run therefore uses development (VAL) targets, and the
+frozen cohort is run once, for publication, on a host a third party can
+reproduce.

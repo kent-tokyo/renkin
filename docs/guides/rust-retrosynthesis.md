@@ -72,9 +72,11 @@ Your Own Rules and Model](custom-rules-and-models.md)).
 `beam_width = 0` is unlimited A\*; any positive width is beam search.
 `SearchConfig::strategy_name()` returns `"a_star"` or `"beam"`, the CLI's
 `--search-stats` reports it as `search_stats.strategy`, and
-`--search-strategy a-star|beam` makes a run fail if the effective beam width
-does not match the strategy you expected. The flag never changes which
-strategy runs.
+`--search-strategy a_star|beam` makes a run fail if the effective beam width
+does not match the strategy you expected. It takes the same names
+`search_stats.strategy`, `renkin capabilities` and the MCP contract report, so
+a reported value can be passed back unchanged; `a-star` is still accepted as
+an alias. The flag never changes which strategy runs.
 
 Route constraints (`SearchConfig::route_constraints`, a
 `renkin::constraints::RouteConstraints`) are checked inside the search, when a

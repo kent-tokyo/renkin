@@ -88,6 +88,140 @@ pub fn capabilities_py() -> PyResult<String> {
 }
 
 /// Split a comma-separated keyword argument into trimmed, non-empty items.
+/// Issue #72, Python side of the CLI's default ring-context guard: the same
+/// resolution `renkin --templates` applies, so a script and a shell command
+/// on the same template file search the same way.
+///
+/// - No `ring_context_policy`: `conservative` when `templates_path` is the
+///   shipped corpus the built-in sidecar was generated from; otherwise
+///   unguarded, with a `UserWarning` when extracted templates are loaded.
+/// - `ring_context_policy="disabled"`: the explicit opt-out, no warning.
+/// - Any other policy: guarded, from `ring_context_sidecar_path` or, when
+///   that is absent, the built-in sidecar; a template file the built-in
+///   sidecar does not cover then needs an explicit sidecar (fail closed).
+/// - Coverage mode is excluded from the default, as in the CLI: it rejects
+///   an active policy, so turning one on implicitly would break the run.
+fn resolve_ring_context(
+    policy: Option<&str>,
+    sidecar_path: Option<&str>,
+    templates_path: Option<&str>,
+    coverage_mode: bool,
+    verbose: bool,
+    rules: &[crate::chem_env::RetroRule],
+) -> PyResult<crate::ring_context::RingContextConfig> {
+    use crate::ring_context::{ExtractedTemplateSafetyPolicy, RingContextConfig, RingContextGuard};
+
+    // Accept the CLI spelling (`audit-only`) and the Python one (`audit_only`).
+    let normalized = policy.map(|p| p.trim().replace('_', "-"));
+    let explicit: Option<Option<ExtractedTemplateSafetyPolicy>> = match normalized.as_deref() {
+        None => None,
+        Some("disabled") => Some(None),
+        Some("audit-only") => Some(Some(ExtractedTemplateSafetyPolicy::AUDIT_ONLY)),
+        Some("conservative") => Some(Some(ExtractedTemplateSafetyPolicy::CONSERVATIVE)),
+        Some("ring-only") => Some(Some(ExtractedTemplateSafetyPolicy::RING_ONLY)),
+        Some("element-only") => Some(Some(ExtractedTemplateSafetyPolicy::ELEMENT_ONLY)),
+        Some(_) => {
+            return Err(PyValueError::new_err(format!(
+                "invalid ring_context_policy {:?} (expected \"disabled\", \"audit_only\", \
+                 \"conservative\", \"ring_only\", or \"element_only\")",
+                policy.unwrap_or_default()
+            )));
+        }
+    };
+    if sidecar_path.is_some() && !matches!(explicit, Some(Some(_))) {
+        return Err(PyValueError::new_err(
+            "ring_context_sidecar_path requires an active ring_context_policy \
+             (e.g. \"conservative\")",
+        ));
+    }
+    let read_templates = |path: &str| {
+        crate::io_limits::read_bounded_text_file(path, "templates_path")
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    };
+    let builtin = |content: &str| {
+        RingContextGuard::load_builtin(content).map_err(|e| {
+            PyValueError::new_err(format!(
+                "failed to load the built-in ring-context sidecar: {e}"
+            ))
+        })
+    };
+
+    let resolved = match explicit {
+        Some(None) => return Ok(RingContextConfig::Disabled),
+        Some(Some(policy)) => {
+            let Some(path) = templates_path else {
+                return Err(PyValueError::new_err(
+                    "ring_context_policy requires templates_path (the sidecar is validated \
+                     against the template file's exact content)",
+                ));
+            };
+            let content = read_templates(path)?;
+            let guard = match sidecar_path {
+                Some(sidecar) => RingContextGuard::load(sidecar, &content).map_err(|e| {
+                    PyValueError::new_err(format!("failed to load ring-context sidecar: {e}"))
+                })?,
+                None => builtin(&content)?.ok_or_else(|| {
+                    PyValueError::new_err(
+                        "ring_context_policy requires ring_context_sidecar_path for a template \
+                         file the built-in sidecar was not generated from",
+                    )
+                })?,
+            };
+            RingContextConfig::Guarded {
+                guard: std::sync::Arc::new(guard),
+                policy,
+            }
+        }
+        None => match templates_path {
+            Some(path) if !coverage_mode => match builtin(&read_templates(path)?)? {
+                Some(guard) => {
+                    if verbose {
+                        eprintln!(
+                            "  ring-context guard: conservative (default), from the built-in \
+                             sidecar for this template corpus -- pass \
+                             ring_context_policy=\"disabled\" to turn it off"
+                        );
+                    }
+                    RingContextConfig::Guarded {
+                        guard: std::sync::Arc::new(guard),
+                        policy: ExtractedTemplateSafetyPolicy::CONSERVATIVE,
+                    }
+                }
+                None => RingContextConfig::Disabled,
+            },
+            _ => RingContextConfig::Disabled,
+        },
+    };
+
+    if explicit.is_none() && matches!(resolved, RingContextConfig::Disabled) {
+        let extracted = rules
+            .iter()
+            .filter(|rule| crate::search::is_extracted_template(&rule.name))
+            .count();
+        if extracted > 0 {
+            let message = format!(
+                "{extracted} extracted templates will be applied with the ring-context guard \
+                 disabled (Issue #72): ring-breaking disconnections are not detected. No \
+                 built-in sidecar covers this template file; generate one with \
+                 scripts/generate_ring_context_metadata.py and pass \
+                 ring_context_policy=\"conservative\", ring_context_sidecar_path=<path>, or pass \
+                 ring_context_policy=\"disabled\" to silence this warning."
+            );
+            Python::attach(|py| {
+                let message = std::ffi::CString::new(message)
+                    .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                PyErr::warn(
+                    py,
+                    &py.get_type::<pyo3::exceptions::PyUserWarning>(),
+                    &message,
+                    1,
+                )
+            })?;
+        }
+    }
+    Ok(resolved)
+}
+
 fn comma_separated(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -136,7 +270,18 @@ fn comma_separated(value: &str) -> Vec<String> {
 ///     verbose (bool): Print search statistics (nodes expanded, elapsed time) to
 ///         stderr after the search completes. Default: ``False``.
 ///     templates_path (str | None): Path to an extracted SMIRKS templates .smi
-///         file (tab-separated). None = hand-crafted rules only. Default: ``None``.
+///         file (tab-separated). None = hand-crafted rules only. The shipped
+///         corpus gets the ring-context guard (``"conservative"``) by default;
+///         a file of your own runs unguarded with a ``UserWarning``.
+///         Default: ``None``.
+///     ring_context_policy (str | None): ``"disabled"``, ``"audit_only"``,
+///         ``"conservative"``, ``"ring_only"`` or ``"element_only"`` (CLI
+///         spellings such as ``"audit-only"`` also accepted). ``None`` applies
+///         the default above; ``"disabled"`` is the silent opt-out. Default:
+///         ``None``.
+///     ring_context_sidecar_path (str | None): Ring-context metadata JSON for
+///         a template file the built-in sidecar does not cover; requires an
+///         active ``ring_context_policy``. Default: ``None``.
 ///     template_metadata_path (str | None): Path to a JSON metadata sidecar
 ///         (curated conditions/yields/warnings/references keyed by
 ///         `template_id`, see ``renkin template ids``). Matching steps get an
@@ -307,7 +452,7 @@ fn comma_separated(value: &str) -> Vec<String> {
 ///     routes = json.loads(renkin.find_routes("CC(=O)Oc1ccccc1C(=O)O", depth=3))
 ///     print(routes["routes_found"])
 #[pyfunction]
-#[pyo3(name = "find_routes", signature = (target, depth=5, max_routes=5, beam_width=0, building_blocks=None, avoid_elements="", require_elements="", verbose=false, bb_prices_path=None, templates_path=None, template_metadata_path=None, reranker_model_path=None, reranker_freq_table_path=None, top_templates=None, search_mode="standard", coverage_templates_path=None, coverage_timeout_seconds=None, coverage_beam_width=None, search_diagnostics=false, spectator_bond_policy="off", element_accounting_policy="off", beam_diversity_policy="off", beam_diversity_slots=0, avoid_building_blocks="", require_building_blocks="", max_route_cost=None, min_confidence=None, min_success_probability=None, require_reaction_families="", avoid_reaction_families="", prefer_reaction_families="", max_steps=None, candidate_trace_limit=None, time_limit_seconds=None, exclude_target_from_stock=false, cluster=false, n_clusters=None, max_clusters=5, max_expansions=None, first_route_stats=false, banned_molecules=None, route_diversity=false, diversity_radius=0.999, max_branching=None, small_molecule_terminal=None, max_tree_size=None, priority_templates=None, search_stats=false, retro_generator=None, retro_generator_slots=0, retro_generator_id="python-callable", retro_generator_version="unversioned", retro_generator_sha256=None))]
+#[pyo3(name = "find_routes", signature = (target, depth=5, max_routes=5, beam_width=0, building_blocks=None, avoid_elements="", require_elements="", verbose=false, bb_prices_path=None, templates_path=None, template_metadata_path=None, reranker_model_path=None, reranker_freq_table_path=None, top_templates=None, search_mode="standard", coverage_templates_path=None, coverage_timeout_seconds=None, coverage_beam_width=None, search_diagnostics=false, spectator_bond_policy="off", element_accounting_policy="off", beam_diversity_policy="off", beam_diversity_slots=0, avoid_building_blocks="", require_building_blocks="", max_route_cost=None, min_confidence=None, min_success_probability=None, require_reaction_families="", avoid_reaction_families="", prefer_reaction_families="", max_steps=None, candidate_trace_limit=None, time_limit_seconds=None, exclude_target_from_stock=false, cluster=false, n_clusters=None, max_clusters=5, max_expansions=None, first_route_stats=false, banned_molecules=None, route_diversity=false, diversity_radius=0.999, max_branching=None, small_molecule_terminal=None, max_tree_size=None, priority_templates=None, search_stats=false, retro_generator=None, retro_generator_slots=0, retro_generator_id="python-callable", retro_generator_version="unversioned", retro_generator_sha256=None, ring_context_policy=None, ring_context_sidecar_path=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn find_routes_py(
     target: &str,
@@ -363,6 +508,8 @@ pub fn find_routes_py(
     retro_generator_id: &str,
     retro_generator_version: &str,
     retro_generator_sha256: Option<String>,
+    ring_context_policy: Option<&str>,
+    ring_context_sidecar_path: Option<&str>,
 ) -> PyResult<String> {
     let search_started = std::time::Instant::now();
     if max_tree_size == Some(0) {
@@ -536,6 +683,15 @@ pub fn find_routes_py(
         rules.extend(extra);
     }
 
+    let ring_context = resolve_ring_context(
+        ring_context_policy,
+        ring_context_sidecar_path,
+        templates_path,
+        search_mode == "coverage",
+        verbose,
+        &rules,
+    )?;
+
     // Malformed metadata must fail before any search runs.
     let template_metadata = template_metadata_path
         .map(crate::evidence::load_template_metadata)
@@ -666,6 +822,7 @@ pub fn find_routes_py(
             forbidden_elements: 0,
             required_elements: 0,
         },
+        ring_context,
         ..Default::default()
     };
     let mut standard_termination: Option<crate::search::SearchTermination> = None;
@@ -871,6 +1028,7 @@ pub fn find_routes_py(
                 (search_started.elapsed().as_secs_f64() * 1000.0).into(),
             );
             object.insert("routes_returned".into(), routes.len().into());
+            object.insert("strategy".into(), config.strategy_name().into());
         }
         output["search_stats"] = value;
     }

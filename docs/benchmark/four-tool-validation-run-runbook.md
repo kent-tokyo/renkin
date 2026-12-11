@@ -29,6 +29,8 @@ Throughout, `$REPO` is a clean checkout and `$DATA` is the external drive's
 | `cargo` and a running Docker daemon on the host OS | The RENKIN arm builds a binary; the AiZynthFinder arm is a container |
 | The external drive attached | Every competitor asset and the shared-stock `.rstock` live there |
 | ~5 GB free RAM for the stock compile, ~3 GB resident per planner process | Arm N with the large default stock; see the protocol's Arm N section |
+| ~20 GB free disk on the volume holding the compile output and the container image | Verified 2026-12-11: the Mac's internal disk had **11 GiB free**, which is not enough headroom for a ZINC-scale `.rstock` compile plus an image pull. Put `--output` for the compile, and Docker's data root if it can be moved, on the external drive, or free space first |
+| `data/templates_extracted_5000.smi` obtained separately | It is **gitignored and therefore absent from a clean worktree**; see the next section |
 
 Do not run from a working checkout that has uncommitted changes. Make a separate
 clean one:
@@ -40,13 +42,66 @@ cd ../renkin-bench && git rev-parse HEAD   # record this in the run manifest
 cargo build --release
 ```
 
+## The template corpus is not in the repository
+
+Corrected 2026-12-11, after a clean worktree was built on the measurement host.
+An earlier revision of this runbook said `data/templates_extracted_5000.smi` was
+"in the checkout". It is not. `.gitignore` line 73 is
+`data/templates_extracted*.smi`, so the file exists only where someone generated
+or copied it. On the measurement host it was present solely as an untracked
+525 KB file inside the stale working checkout, which the runbook also forbids
+measuring from.
+
+This is not only a runbook defect. A published benchmark cannot depend on a file
+a third party has no way to obtain, so the corpus has to be either reproducible
+or shipped. It is reproducible, and the reproduction is already registered:
+
+```sh
+# Provenance: data/templates_extracted_5000.smi.PROVENANCE.md (issues #98, #100)
+python3 scripts/extract_templates.py \
+  --dataset bisectgroup/USPTO_50K \
+  --split train \
+  --dataset-revision 08a575f0546b2be57242997fd45f684d6814d5a9 \
+  --top 5000 \
+  --reactant-radius 1 \
+  --output data/templates_extracted_5000.smi \
+  --manifest data/templates_extracted_5000.smi.manifest.json
+```
+
+Then check the result against the copy registered with the cohort freeze:
+
+```sh
+python3 - <<'EOF'
+import hashlib, json
+got = hashlib.sha256(open("data/templates_extracted_5000.smi","rb").read()).hexdigest()
+want = json.load(open("data/comparison/provenance/templates_extracted_5000.smi.manifest.json"))
+print(got, want.get("sha256"))
+EOF
+```
+
+Choose one of these, in this order of preference, and record which in the run
+manifest:
+
+1. **Regenerate** on the measurement host with the command above and confirm the
+   hash. This needs network access to the dataset host and rdkit/rdchiral, so do
+   it before the measurement window, not inside it.
+2. **Copy** the existing untracked file from the stale working checkout into the
+   clean worktree, then confirm the hash. Reading from the stale checkout is
+   fine; measuring from it is not.
+3. **Place** a hash-checked copy on the external drive beside the other assets
+   and pass `--templates $DATA/...`, which is what the other arms already do.
+
+If the hash does not match the registered manifest, stop. A different template
+corpus is a different RENKIN configuration, and the 2026-09 numbers were taken
+with the registered one.
+
 ## Asset inventory
 
 Verified present on the drive on 2026-12-09:
 
 | Arm | Assets | State |
 |---|---|---|
-| RENKIN | `$DATA/data/comparison/formal_v1.0.3_candidate_20260908/stock_union_eMolecules_renkin_canonical.rstock` (5.5 MB); `data/templates_extracted_5000.smi` in the checkout | ready |
+| RENKIN | `$DATA/data/comparison/formal_v1.0.3_candidate_20260908/stock_union_eMolecules_renkin_canonical.rstock` (5.5 MB); `data/templates_extracted_5000.smi` **not in the checkout** (see below) | stock ready; template corpus must be supplied |
 | AiZynthFinder 4.4.1 | `$DATA/data/comparison/aizynthfinder_public_data/`: `uspto_model.onnx`, `uspto_filter_model.onnx`, `uspto_ringbreaker_model.onnx`, `uspto_templates.csv.gz`, `shared_stock.hdf5`, `zinc_stock.hdf5` (663 MB, the Arm N default stock) | assets ready; **container image presence not verified** |
 | SynPlanner | `$DATA/.synplanner-data-v1.6.0/`: `building_blocks/`, `policy/supervised_{gcn,gps}/`, `value/supervised_gcn/`, `policy/supervised_gps/v1/reaction_rules.tsv` | **1.6.0 assets against a 1.7.0 arm pin — untested combination** |
 | Syntheseus | LocalRetro model directory | **missing**, and 0.9.0 is outside the verified interval anyway, so this arm stays `not_measured` |

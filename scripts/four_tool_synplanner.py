@@ -87,6 +87,7 @@ def record_for_target(
     routes: list[dict[str, Any]], raw_output_sha256: str | None = None,
     audit: dict[str, Any] | None = None, planning_elapsed_ms: float | None = None,
     total_elapsed_ms: float | None = None, resource_enforcement: str | None = None,
+    export_key: str | None = None,
 ) -> FourToolRecord:
     """Build a row while keeping native route count separate from audit status."""
     route = routes[0] if routes else None
@@ -105,6 +106,11 @@ def record_for_target(
             "route_export_schema": "synplan-routes/1", "audit_rank": 1,
             "timing_bracket": "whole_process_not_planner_only",
             **({"resource_enforcement": resource_enforcement} if resource_enforcement else {}),
+            # SynPlanner canonicalises with RDKit, so this is usually not the
+            # manifest spelling of the same molecule. Recorded because the row
+            # was matched by position in a single-target export, not by key.
+            **({"export_key": export_key, "export_key_matched_target": export_key == target_smiles}
+               if export_key is not None else {}),
         }},
     )
 
@@ -124,6 +130,15 @@ def main() -> int:
     raw_hash = hashlib.sha256(Path(args.results).read_bytes()).hexdigest()
     rows = []
     for rank, (target_smiles, routes) in enumerate(results.items()):
+        if target_manifest and target_smiles not in target_manifest:
+            # The export's keys are RDKit-canonical, so a frozen manifest that
+            # spells the same molecule differently would otherwise be handed a
+            # synthetic target id and rank -- a row attributed to no registered
+            # target. With a manifest given, that is a mismatch, not a default.
+            raise SystemExit(
+                f"SynPlanner export key is absent from the target manifest: {target_smiles!r}; "
+                "the manifest must carry the canonical spelling SynPlanner exports"
+            )
         target_id, sample_rank = target_manifest.get(
             target_smiles, (f"target-{rank:04d}", rank)
         )

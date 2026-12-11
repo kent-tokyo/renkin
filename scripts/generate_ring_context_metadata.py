@@ -57,20 +57,33 @@ import platform
 import re
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 
 try:
-    from datasets import load_dataset
-    from huggingface_hub import HfApi
     from rdchiral.template_extractor import extract_from_reaction
     from rdkit import Chem, rdBase
 
     from extract_templates import simplify_smirks, is_valid_for_chematic  # noqa: E402
 
-    HAVE_DEPS = True
+    HAVE_CHEM_DEPS = True
 except ImportError:  # pragma: no cover -- exercised by scripts/tests without the deps installed
-    HAVE_DEPS = False
+    HAVE_CHEM_DEPS = False
+
+# Only the HuggingFace path needs these; `--reactions <local corpus>` does not
+# (see `load_local_reaction_rows`). Keeping the two import groups apart is what
+# lets someone generate a sidecar for their own corpus without installing the
+# dataset stack at all.
+try:
+    from datasets import load_dataset
+    from huggingface_hub import HfApi
+
+    HAVE_DATASET_DEPS = True
+except ImportError:  # pragma: no cover -- exercised by scripts/tests without the deps installed
+    HAVE_DATASET_DEPS = False
+
+HAVE_DEPS = HAVE_CHEM_DEPS and HAVE_DATASET_DEPS
 
 SCHEMA_VERSION = 2
 DATASET_ID = "bisectgroup/USPTO_50K"
@@ -103,6 +116,41 @@ def load_checked_in_templates(path: str) -> list:
             smirks, count = line.rstrip("\n").split("\t")
             templates.append((smirks, int(count)))
     return templates
+
+
+def load_local_reaction_rows(path: str) -> list:
+    """Rows for `--reactions <file>`, in the shape the HuggingFace path yields.
+
+    The ring-context classification does not read the dataset as a dataset:
+    it needs, per reaction, an atom-mapped reactant side and an atom-mapped
+    product side sharing one map numbering (`real_mapped_bonds` on both is
+    what identifies the formed/retro-deleted bonds). A local corpus supplies
+    exactly that, so the whole generator works off it unchanged -- which is
+    what `docs/guides/custom-rules-and-models.md` already told readers to do
+    and this script previously had no way to accept.
+
+    Input format matches `extract_templates.load_reactions_from_file`: one
+    `reactants>>product` per line, `#` comments and blank lines skipped, only
+    the first tab-separated column read. A line without exactly one `>>` is
+    skipped and counted by the caller rather than guessed at; curate the
+    corpus with `scripts/curate_reactions.py` first if that count is not 0.
+    """
+    rows = []
+    skipped = 0
+    for raw in Path(path).read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        reaction = line.split("\t")[0]
+        if reaction.count(">>") != 1:
+            skipped += 1
+            continue
+        reactants, _, product = reaction.partition(">>")
+        if not reactants or not product:
+            skipped += 1
+            continue
+        rows.append({"reactants": reactants, "product": product, "id": str(len(rows))})
+    return rows, skipped
 
 
 def mapped_bonds(smarts_side: str) -> set:
@@ -253,6 +301,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--templates", default="data/templates_extracted_500.smi")
     ap.add_argument("--output", default="data/ring_context_metadata_500.json")
+    ap.add_argument(
+        "--reactions",
+        default=None,
+        help="Local atom-mapped reaction corpus (one reactants>>product per line, "
+        "e.g. scripts/curate_reactions.py's output). Takes precedence over "
+        "--dataset-id; no HuggingFace access is performed.",
+    )
     ap.add_argument("--dataset-id", default=DATASET_ID)
     ap.add_argument("--split", default=DATASET_SPLIT)
     ap.add_argument(
@@ -271,13 +326,32 @@ def main():
     )
     args = ap.parse_args()
 
+    if not HAVE_CHEM_DEPS:
+        print(
+            "Missing dependencies: rdchiral, rdkit "
+            "(see scripts/requirements-ring-context.txt).",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    if not args.reactions and not HAVE_DATASET_DEPS:
+        print(
+            "Missing dependencies: datasets, huggingface_hub (needed to read "
+            f"--dataset-id {args.dataset_id}; pass --reactions <file> to classify "
+            "from a local atom-mapped corpus instead).",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
     checked_in = load_checked_in_templates(args.templates)
     print(f"Loaded {len(checked_in)} checked-in templates from {args.templates}", flush=True)
 
-    revision, revision_resolution = resolve_dataset_revision(
-        args.dataset_id, args.dataset_revision, args.resolve_latest
-    )
-    print(f"Pinned dataset revision: {revision} ({revision_resolution})", flush=True)
+    if args.reactions:
+        revision = revision_resolution = None
+    else:
+        revision, revision_resolution = resolve_dataset_revision(
+            args.dataset_id, args.dataset_revision, args.resolve_latest
+        )
+        print(f"Pinned dataset revision: {revision} ({revision_resolution})", flush=True)
 
     # Precompute changed bonds + smirks_sha256 per checked-in template, and a
     # fast lookup from simplified-SMIRKS string -> template id, for the main
@@ -320,8 +394,20 @@ def main():
         flush=True,
     )
 
-    print(f"Loading {args.dataset_id}@{revision} ({args.split} split)...", flush=True)
-    ds = load_dataset(args.dataset_id, split=args.split, revision=revision)
+    if args.reactions:
+        print(f"Loading local reaction corpus {args.reactions}...", flush=True)
+        ds, n_malformed_lines = load_local_reaction_rows(args.reactions)
+        if n_malformed_lines:
+            print(
+                f"WARNING: skipped {n_malformed_lines} line(s) without exactly one "
+                "'>>' -- curate the corpus with scripts/curate_reactions.py to see "
+                "why, per line.",
+                flush=True,
+            )
+    else:
+        print(f"Loading {args.dataset_id}@{revision} ({args.split} split)...", flush=True)
+        ds = load_dataset(args.dataset_id, split=args.split, revision=revision)
+        n_malformed_lines = 0
     n_reactions = len(ds)
     print(f"  {n_reactions} reactions loaded", flush=True)
 
@@ -481,17 +567,36 @@ def main():
         for cb in meta["changed_bonds"]:
             intent_counts[cb["intent"]] += 1
 
+    # The HuggingFace path's field set is unchanged, byte for byte, so the
+    # checked-in sidecar reproduces exactly. A local corpus records its own
+    # identity instead: there is no dataset revision to pin, and the file's
+    # sha256 is what an audit needs in its place.
+    if args.reactions:
+        source_fields = {
+            "source_reactions_file": args.reactions,
+            "source_reactions_file_sha256": hashlib.sha256(
+                Path(args.reactions).read_bytes()
+            ).hexdigest(),
+            "source_reactions_malformed_lines_skipped": n_malformed_lines,
+            "source_rows_content_sha256": content_sha256,
+            "datasets_version": None,
+        }
+    else:
+        source_fields = {
+            "source_dataset": args.dataset_id,
+            "source_dataset_revision": revision,
+            "source_dataset_revision_resolution": revision_resolution,
+            "source_rows_content_sha256": content_sha256,
+            "datasets_version": importlib.metadata.version("datasets"),
+        }
+
     sidecar = {
         "schema_version": SCHEMA_VERSION,
         "template_file": args.templates,
         "template_file_sha256": sha256_hex(open(args.templates).read()),
-        "source_dataset": args.dataset_id,
-        "source_dataset_revision": revision,
-        "source_dataset_revision_resolution": revision_resolution,
-        "source_rows_content_sha256": content_sha256,
+        **source_fields,
         "rdchiral_version": importlib.metadata.version("rdchiral"),
         "rdkit_version": rdBase.rdkitVersion,
-        "datasets_version": importlib.metadata.version("datasets"),
         "python_version": platform.python_version(),
         "generator": "scripts/generate_ring_context_metadata.py",
         "generator_sha256": sha256_hex(open(__file__).read()),

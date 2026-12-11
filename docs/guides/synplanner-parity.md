@@ -104,9 +104,15 @@ reader parses route trees only. It does not read the separate `manifest.json`.
 
 - SynPlanner's MCTS variants (UCT/PUCT, NMCS, LazyNMCS), rollout and
   value-network evaluation, and policy networks.
-- The reaction-data curation, mapping, and training pipelines. Template
-  extraction from a reaction corpus and rule-set validation are available;
-  see [Bring Your Own Rules and Model](custom-rules-and-models.md).
+- The policy-network and value-network training pipelines. The rule path
+  is covered end to end — reaction curation (normalization, atom-map
+  requirement, balance and size filters, deduplication, with a per-reason
+  reject ledger), template extraction, ring-context metadata for your own
+  corpus, and a hash-pinned rule-set manifest validated by
+  `renkin doctor rule-set`; see
+  [Bring Your Own Rules and Model](custom-rules-and-models.md). Atom
+  mapping itself is delegated to an optional external mapper
+  (`--mapper rxnmapper`) rather than implemented here.
 - Route clustering by strategic bonds through route CGRs. This needs atom
   mapping that is carried through the whole route. For RENKIN's structural
   alternative, see `--cluster` in the

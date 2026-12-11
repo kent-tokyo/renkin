@@ -1,7 +1,7 @@
 # RENKIN Roadmap
 
-更新日: **2026-10-03**
-基準リリース: **v1.0.14**（`v1.0.14`）
+更新日: **2026-12-11**
+基準リリース: **v1.0.16**（`v1.0.16`）
 
 RENKINは、routeを見つけるだけでなく、どのstock・policy・検証根拠で
 採用または棄却されたかを再現可能にするCASP基盤である。探索性能、化学的な
@@ -17,10 +17,12 @@ RENKINは、routeを見つけるだけでなく、どのstock・policy・検証�
 
 | 証拠 | 確認できること | 主張しないこと |
 | --- | --- | --- |
-| Phase 55 r2 独立TEST | 固定した690 target、shared stock、asset、budgetでRENKIN 481/690、AiZynthFinder 4.4.1 32/690。paired差 +65.07 pp（95% CI +61.45〜+68.55） | v1.0.14の再測定、普遍的優位性、実験的成功、whole-cohort速度優位性 |
+| Phase 55 r2 独立TEST | 固定した690 target、shared stock、asset、budgetでRENKIN 481/690、AiZynthFinder 4.4.1 32/690。paired差 +65.07 pp（95% CI +61.45〜+68.55） | v1.0.16の再測定、普遍的優位性、実験的成功、whole-cohort速度優位性 |
 | 旧VAL-200 | 保存済みnative endpointは134/200対134/200 | 新releaseの結果、同時実行された優位性検定 |
 | O8 / v1.0.9 | typed route diagnostics、atom-map receipt、CLI/Python/WASM/MCP capability contract | map補完、汎用route repair、MCPによる任意外部route import |
 | v1.0.11–1.0.13 | 時間・探索予算、単段展開、SynPlanner形式の入出力、HTML route report、batch planning | Phase 55 r2の再測定、モデル品質や実験成功の保証 |
+| v1.0.16（Issue #296・#72・#41） | route制約を探索の受理境界で判定（`max_routes`枠を消費しない）、MCPの予算引数、`--search-strategy`、Pythonの`retro_generator`と`validate_templates`、出荷corpusでring-context guardを既定`conservative`、条件・収率・文献のexplain/HTML出力 | 探索方式の追加（MCTS/Retro\*は計測の結果見送り）、収率予測、Phase 55 r2の再測定 |
+| 4製品cohort `four-tool-20261209-001` | 690 targetを新規凍結し、provenance auditはeligible・blockerなし（[登録](docs/benchmark/four-tool-cohort-registration-20261209.md)） | 結果。凍結cohortは公表用runまで実行しない |
 
 Phase 55のRSSとtime-to-first-routeは`not_measured`のままである。coverageの
 結果を、後から速度比較へ読み替えない。

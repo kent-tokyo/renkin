@@ -64,10 +64,17 @@ via rdchiral:
 ```python
 result = json.loads(renkin.find_routes(
     target="CC(=O)Oc1ccccc1C(=O)O",
-    templates_path="data/templates_extracted_5000.smi",
+    templates_path="data/templates_extracted.smi",
     depth=5,
 ))
 ```
+
+`data/templates_extracted.smi` is the 500-template corpus tracked in the
+repository; it runs with the ring-context guard on by default. A larger
+5,000-template corpus is not shipped: regenerate it with the command in
+[its provenance note](https://github.com/kent-tokyo/renkin/blob/main/data/templates_extracted_5000.smi.PROVENANCE.md)
+and pass that path instead. Neither file is bundled in the wheel, so outside
+a checkout pass an absolute path.
 
 Each extracted template gets a stable `template_id`
 (`smirks-sha256:<hex>`) derived from the SMIRKS itself, independent of file
@@ -83,7 +90,7 @@ patents, known side-reaction warnings — to a specific template, keyed by its
 ```python
 result = json.loads(renkin.find_routes(
     target="CC(=O)Oc1ccccc1C(=O)O",
-    templates_path="data/templates_extracted_5000.smi",
+    templates_path="data/templates_extracted.smi",
     template_metadata_path="sidecar.json",
     depth=5,
 ))
@@ -113,9 +120,10 @@ described in [Reaction Evidence Metadata](reaction-evidence.md).
 - Default stock is 402 compounds from the repository file when found, or 152
   compiled-in compounds otherwise. The 24 hand-crafted rules do not cover
   every reaction; supply explicit stock and templates for your use case.
-- Extracted templates loaded with `templates_path` are applied without the
-  ring-context guard that the CLI enables by default for the shipped corpus.
-  Use the CLI when that guard matters.
+- The ring-context guard covers only the shipped template corpus out of the
+  box. A template file of your own runs unguarded, with a `UserWarning`,
+  unless you generate a sidecar for it (see the
+  [Python API](../api/python.md)).
 - No literature/patent auto-search, no automatic side-reaction prediction, no
   yield prediction — see [Reaction Evidence Metadata](reaction-evidence.md)
   for exactly what curated evidence is and isn't.

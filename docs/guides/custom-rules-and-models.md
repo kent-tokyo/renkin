@@ -113,14 +113,15 @@ many of the extracted ones enter the candidate set, ordered by weight.
 
 Extracted templates carry no ring-membership information, so a template
 can break a ring and drop part of the target without anything noticing.
-The CLI guards against this with `--ring-context-policy`. For the template
-corpus that ships with RENKIN the guard is on by default, because its
-metadata sidecar is built into the binary. Your own file has no such
-sidecar, so the CLI applies it unguarded and prints a warning on stderr.
-To guard it, generate a sidecar for that exact file with
+The CLI (`--ring-context-policy`) and Python (`ring_context_policy`) guard
+against this the same way. For the template corpus that ships with RENKIN
+(`data/templates_extracted.smi`) the guard runs as `conservative` by default,
+because its metadata sidecar is built in. Your own file has no such sidecar,
+so it is applied unguarded with a warning (stderr on the CLI, a `UserWarning`
+in Python). To guard it, generate a sidecar for that exact file with
 `scripts/generate_ring_context_metadata.py` and pass
-`--ring-context-policy conservative --ring-context-sidecar <path>`. The
-Python binding has no ring-context argument and never applies the guard.
+`--ring-context-policy conservative --ring-context-sidecar <path>` (Python:
+`ring_context_policy="conservative", ring_context_sidecar_path=<path>`).
 
 ## 3. Supply a single-step model
 

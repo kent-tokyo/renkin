@@ -9,11 +9,16 @@ Evidence sidecars attach curated, cited information to a route step. They do
 not make conditions, yield, or reaction success predictions.
 
 ```bash
-renkin template ids data/templates_extracted_5000.smi --format json
+renkin template ids data/templates_extracted.smi --format json
 renkin --target "CC(=O)Oc1ccccc1C(=O)O" \
-  --templates data/templates_extracted_5000.smi \
+  --templates data/templates_extracted.smi \
   --template-metadata evidence.json
 ```
+
+`data/templates_extracted.smi` is the corpus tracked in the repository. The
+larger `data/templates_extracted_5000.smi` used below is not; regenerate it
+from [its provenance note](https://github.com/kent-tokyo/renkin/blob/main/data/templates_extracted_5000.smi.PROVENANCE.md)
+before running commands that name it.
 
 Hand-crafted rules use `rule:<name>` identifiers. Extracted templates use
 `smirks-sha256:<hex>`, derived from the trimmed SMIRKS text, so reordering a

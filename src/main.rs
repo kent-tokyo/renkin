@@ -421,6 +421,7 @@ fn run_search_cli(args: &[String]) -> Result<()> {
     let mut scorer_ordering_blend = 1.0_f64;
     let mut ring_context_policy_arg: Option<String> = None;
     let mut ring_context_sidecar_path: Option<String> = None;
+    let mut rule_set_path: Option<String> = None;
     let mut spectator_bond_policy_arg: Option<String> = None;
     let mut element_accounting_policy_arg: Option<String> = None;
     let mut beam_diversity_policy_arg: Option<String> = None;
@@ -711,6 +712,13 @@ fn run_search_cli(args: &[String]) -> Result<()> {
                 };
                 ring_context_sidecar_path = Some(v.clone());
             }
+            "--rule-set" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    bail!("--rule-set requires a <manifest.json> path");
+                };
+                rule_set_path = Some(v.clone());
+            }
             "--spectator-bond-policy" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
@@ -947,6 +955,9 @@ fn run_search_cli(args: &[String]) -> Result<()> {
              --ring-context-policy <policy>  disabled | audit-only | conservative | \
              ring-only | element-only. Default: conservative when --templates is the shipped \
              corpus (built-in sidecar), otherwise disabled with a stderr warning\n  \
+             --rule-set <manifest.json>      Template corpus + its ring-context sidecar as one \
+                                             hash-verified unit (scripts/build_rule_set_manifest.py); \
+                                             mutually exclusive with --templates/--ring-context-sidecar\n    \
              --ring-context-sidecar <path>   Ring-context metadata JSON for the exact --templates \
              file; optional for the shipped corpus, required otherwise unless policy is \
              disabled\n  \
@@ -1238,6 +1249,53 @@ fn run_search_cli(args: &[String]) -> Result<()> {
     if max_tree_size.is_some() && search_mode != SearchMode::Standard {
         bail!("--max-tree-size applies to --search-mode standard only");
     }
+    // `--rule-set <manifest.json>`: one template corpus plus the
+    // ring-context sidecar generated for it, loaded as a single
+    // hash-verified unit (issue #296 item 5). Every hash in the manifest is
+    // re-checked against the files on disk, and the guard re-checks its own
+    // invariants afterwards, so this adds no trust -- what it adds is that
+    // a rule set extracted from the user's own data can carry its sidecar,
+    // and therefore run guarded by default like the shipped corpus does.
+    if let Some(ref manifest_path) = rule_set_path {
+        if templates_path.is_some() || ring_context_sidecar_path.is_some() {
+            bail!(
+                "--rule-set already supplies the template file and its ring-context \
+                 sidecar; pass --rule-set or --templates/--ring-context-sidecar, not both"
+            );
+        }
+        let resolved = renkin::rule_set::load_rule_set_for_planning(manifest_path)?;
+        eprintln!(
+            "Loaded rule set '{}' from {manifest_path}",
+            resolved.rule_set_id
+        );
+        templates_path = Some(resolved.templates_path.to_string_lossy().into_owned());
+        ring_context_sidecar_path = resolved
+            .ring_context_sidecar_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
+        // A rule set's `reranker` entry is provenance, not an input: the
+        // reranker needs a frequency table too (`--reranker-freq-table`),
+        // and loading half a pair would only degrade to legacy ordering
+        // with a warning. So it is recorded and verified, never applied
+        // implicitly.
+        // Coverage tiers are excluded for the same reason the built-in
+        // default excludes them: an active policy is rejected outright
+        // there, so defaulting one on would turn a working run into an
+        // error.
+        let rule_set_coverage_tier_in_play =
+            coverage_templates_path.is_some() || !recovery_coverage_tier_paths.is_empty();
+        if ring_context_sidecar_path.is_some()
+            && ring_context_policy_arg.is_none()
+            && !rule_set_coverage_tier_in_play
+        {
+            ring_context_policy_arg = Some("conservative".to_string());
+            eprintln!(
+                "  ring-context guard: conservative (default), from this rule set's own \
+                 sidecar -- pass --ring-context-policy disabled to turn it off"
+            );
+        }
+    }
+
     let priority_templates: Option<std::collections::HashSet<String>> =
         if priority_templates_path.is_some() || priority_rules_arg.is_some() {
             let mut names = std::collections::HashSet::new();
@@ -5186,6 +5244,7 @@ fn run_doctor(args: &[String]) -> Result<()> {
     match cmd {
         "stock" => doctor_stock(rest),
         "templates" => doctor_templates(rest),
+        "rule-set" | "rule_set" => doctor_rule_set(rest),
         _ => {
             println!("Usage: renkin doctor <cmd> [args]");
             println!(
@@ -5201,6 +5260,13 @@ fn run_doctor(args: &[String]) -> Result<()> {
                 "             — reports an extracted-template corpus's own SHA-256, whether \
                  its header records a revision-pinned source, and load/concrete-application \
                  counts (issue #100); same exit-code contract as `stock` above"
+            );
+            println!("  rule-set   --manifest <rule_set.json> [--output human|json]");
+            println!(
+                "             — verifies a rule set as one unit: every file's hash against \
+                 the manifest, the ring-context sidecar against the exact template file it \
+                 was generated from, the corpus's provenance, and the template report \
+                 above; same exit-code contract"
             );
             Ok(())
         }
@@ -5304,6 +5370,73 @@ fn doctor_templates(args: &[String]) -> Result<()> {
                 check.name,
                 check.message
             );
+        }
+    }
+
+    std::process::exit(match report.overall {
+        DoctorSeverity::Fail => 1,
+        DoctorSeverity::Warn | DoctorSeverity::Pass => 0,
+    });
+}
+
+/// CLI wrapper around `renkin::rule_set::build_rule_set_doctor_report`,
+/// matching `doctor_stock`/`doctor_templates`'s output and exit-code
+/// contract exactly (0 PASS/WARN, 1 a check FAILed, 2 invocation error).
+/// The nested template report is printed under its own heading rather than
+/// flattened, so a reader can tell a problem with the rule set apart from
+/// a problem with the templates themselves.
+fn doctor_rule_set(args: &[String]) -> Result<()> {
+    let output_format = flag_value(args, "--output").unwrap_or("human");
+    if output_format != "human" && output_format != "json" {
+        eprintln!(
+            "error: renkin doctor rule-set: unsupported --output {output_format:?} (only \
+             human|json supported)"
+        );
+        std::process::exit(2);
+    }
+    let manifest_path = match flag_value(args, "--manifest") {
+        Some(path) => path,
+        None => {
+            eprintln!("error: renkin doctor rule-set: --manifest <path> is required");
+            std::process::exit(2);
+        }
+    };
+
+    let report = match renkin::rule_set::build_rule_set_doctor_report(manifest_path) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(2);
+        }
+    };
+
+    if output_format == "json" {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "renkin doctor rule-set: {} ({}, rule_set_id {})",
+            report.overall.label(),
+            report.manifest_path,
+            report.rule_set_id
+        );
+        for check in &report.checks {
+            println!(
+                "  [{}] {}: {}",
+                check.severity.label(),
+                check.name,
+                check.message
+            );
+        }
+        if let Some(templates) = &report.templates {
+            println!("  templates ({}):", templates.templates_path);
+            for check in &templates.checks {
+                println!(
+                    "    [{}] {}: {}",
+                    check.severity.label(),
+                    check.name,
+                    check.message
+                );
+            }
         }
     }
 

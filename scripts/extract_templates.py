@@ -29,18 +29,34 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+# The chemistry dependencies (rdkit, rdchiral) and the dataset-access ones
+# (datasets, huggingface_hub) are imported separately because they are needed
+# by different paths: `--reactions <local file>` and every helper this module
+# exports to `generate_ring_context_metadata.py` need only the former. Before
+# this split, a caller with its own corpus and no `datasets` installed got a
+# `NameError` on `Chem` from an imported helper rather than a missing-dataset
+# dependency error it could act on. `HAVE_DEPS` keeps its original meaning --
+# every dependency, i.e. what the default HuggingFace path needs.
 try:
-    from datasets import load_dataset
-    from huggingface_hub import HfApi
     from numpy import random as numpy_random
     import rdchiral.template_extractor as rdchiral_template_extractor
     from rdkit import Chem
 
     extract_from_reaction = rdchiral_template_extractor.extract_from_reaction
 
-    HAVE_DEPS = True
+    HAVE_CHEM_DEPS = True
 except ImportError:  # pragma: no cover -- exercised by scripts/tests without the deps installed
-    HAVE_DEPS = False
+    HAVE_CHEM_DEPS = False
+
+try:
+    from datasets import load_dataset
+    from huggingface_hub import HfApi
+
+    HAVE_DATASET_DEPS = True
+except ImportError:  # pragma: no cover -- exercised by scripts/tests without the deps installed
+    HAVE_DATASET_DEPS = False
+
+HAVE_DEPS = HAVE_CHEM_DEPS and HAVE_DATASET_DEPS
 
 # Issue #100: prior runs of this script never pinned a dataset revision, so
 # a corpus generated today from --dataset bisectgroup/USPTO_50K --split train
@@ -272,11 +288,18 @@ def extract_templates(
     if reactions_path:
         print(f"Loading reactions from {reactions_path}...", flush=True)
         rows = load_reactions_from_file(reactions_path)
-        source_desc = reactions_path
+        # The header's `@...` part is what `renkin doctor templates` reads to
+        # decide whether a rule set's provenance is pinned. A HuggingFace
+        # corpus pins a dataset revision; a local corpus has no revision, so
+        # its content hash is what pins it -- the same guarantee, stated in
+        # the same place, rather than an unpinned warning for every rule set
+        # extracted from the user's own data.
+        corpus_sha256 = hashlib.sha256(Path(reactions_path).read_bytes()).hexdigest()
+        source_desc = f"{reactions_path}@sha256:{corpus_sha256}"
         source_identity = {
             "kind": "local_reactions_file",
             "path": reactions_path,
-            "sha256": hashlib.sha256(Path(reactions_path).read_bytes()).hexdigest(),
+            "sha256": corpus_sha256,
         }
     else:
         revision, revision_resolution = resolve_dataset_revision(
@@ -367,9 +390,9 @@ def extract_templates(
 
 
 def main() -> None:
-    if not HAVE_DEPS:
+    if not HAVE_CHEM_DEPS:
         print(
-            "Missing dependencies: datasets, rdchiral, rdkit "
+            "Missing dependencies: rdchiral, rdkit "
             "(see scripts/requirements-ring-context.txt).",
             file=sys.stderr,
         )
@@ -404,6 +427,15 @@ def main() -> None:
     )
     parser.add_argument("--manifest", default=None, help="optional extraction manifest JSON path")
     args = parser.parse_args()
+
+    if not args.reactions and not HAVE_DATASET_DEPS:
+        print(
+            "Missing dependencies: datasets, huggingface_hub (needed to read "
+            f"--dataset {args.dataset}; pass --reactions <file> to extract from a "
+            "local corpus instead).",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
     extract_templates(
         args.top,

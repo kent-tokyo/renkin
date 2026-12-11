@@ -42,6 +42,26 @@ class SynPlannerAdapterTests(unittest.TestCase):
         self.assertIsNone(record.common_route_parseable)
         self.assertIsNone(record.strict_route_to_shared_stock)
 
+    def test_export_key_is_recorded_when_it_is_not_the_target_spelling(self):
+        # SynPlanner keys its export by an RDKit-canonical SMILES, so a row
+        # matched from a single-target export has to say which key it came
+        # under rather than imply an exact hit.
+        record = record_for_target(
+            target_id="t0", target_smiles="S(c1c([N+](=O)[O-])cc[nH]1)CC",
+            sample_rank=0, arm_id="synplanner-1.7.0-shared-stock", routes=[],
+            export_key="CCSc1[nH]ccc1[N+](=O)[O-]",
+        )
+        payload = record.tool_specific["synplanner"]
+        self.assertEqual(payload["export_key"], "CCSc1[nH]ccc1[N+](=O)[O-]")
+        self.assertFalse(payload["export_key_matched_target"])
+
+    def test_export_key_absent_stays_absent(self):
+        record = record_for_target(
+            target_id="t0", target_smiles="CCO", sample_rank=0,
+            arm_id="synplanner-1.7.0-shared-stock", routes=[],
+        )
+        self.assertNotIn("export_key", record.tool_specific["synplanner"])
+
 
 if __name__ == "__main__":
     unittest.main()

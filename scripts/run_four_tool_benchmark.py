@@ -49,7 +49,11 @@ def legacy_command(args: argparse.Namespace, tool: str, output: Path) -> list[st
         "--templates", args.templates, "--public-data-dir", args.public_data_dir,
         "--aizynthfinder-image", args.aizynthfinder_image,
         "--timeout-s", str(args.timeout_s), "--grace-s", str(args.grace_s),
-    ]
+        "--ring-context-policy", args.ring_context_policy,
+    ] + (
+        ["--ring-context-sidecar", args.ring_context_sidecar]
+        if args.ring_context_sidecar else []
+    )
 
 
 def external_command(args: argparse.Namespace, tool: str, output: Path, artifacts: Path) -> list[str]:
@@ -158,6 +162,55 @@ def validate_formal_inputs(args: argparse.Namespace) -> None:
         )
 
 
+def ring_context_provenance(args: argparse.Namespace) -> dict[str, object]:
+    """Resolve and check the RENKIN ring-context guard inputs.
+
+    The guard is a RENKIN search condition, so a run that does not state it
+    measures whatever the adapter happened to default to. Worse, the shipped
+    sidecar (``data/ring_context_metadata_500.json``) was generated from
+    ``data/templates_extracted_500.smi`` alone: with any other template corpus
+    the binary declines the built-in metadata and falls back to an unguarded
+    search, so ``conservative`` against a 5,000-rule corpus needs a sidecar
+    generated for that corpus. Checking the sidecar's recorded template hash
+    against the corpus actually being loaded is what makes that failure loud.
+    """
+    templates_sha = sha256_file(args.templates)
+    provenance: dict[str, object] = {
+        "policy": args.ring_context_policy,
+        "templates": {"path": str(Path(args.templates).resolve()), "sha256": templates_sha},
+        "sidecar": None,
+    }
+    if args.ring_context_policy == "disabled":
+        if args.ring_context_sidecar:
+            raise ValueError(
+                "--ring-context-sidecar is meaningless with --ring-context-policy disabled"
+            )
+        return provenance
+    if not args.ring_context_sidecar:
+        raise ValueError(
+            "--ring-context-policy != disabled requires --ring-context-sidecar; the built-in "
+            "sidecar covers data/templates_extracted_500.smi only"
+        )
+    sidecar_path = Path(args.ring_context_sidecar)
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    recorded = sidecar.get("template_file_sha256")
+    if recorded != templates_sha:
+        raise ValueError(
+            f"ring-context sidecar {sidecar_path} was generated from template file "
+            f"sha256={recorded} but --templates {args.templates} is sha256={templates_sha}; "
+            "regenerate it with scripts/generate_ring_context_metadata.py --templates "
+            f"{args.templates}"
+        )
+    provenance["sidecar"] = {
+        "path": str(sidecar_path.resolve()),
+        "sha256": sha256_file(sidecar_path),
+        "template_file_sha256": recorded,
+        "generator_sha256": sidecar.get("generator_sha256"),
+        "extract_templates_py_sha256": sidecar.get("extract_templates_py_sha256"),
+    }
+    return provenance
+
+
 def write_run_manifest(args: argparse.Namespace, output: Path, count: int) -> None:
     image_identities = None
     if args.image_identities:
@@ -178,6 +231,7 @@ def write_run_manifest(args: argparse.Namespace, output: Path, count: int) -> No
                       "sha256": sha256_file(args.registry)} if args.registry else None),
         "image_identities": image_identities,
         "comparison_mode": args.comparison_mode,
+        "ring_context": ring_context_provenance(args),
         "tools": args.tools,
         "merged_output": str(Path(args.merged_output).resolve()),
         "n_records": count,
@@ -219,6 +273,18 @@ def main() -> int:
     parser.add_argument("--renkin", required=True)
     parser.add_argument("--stock", required=True)
     parser.add_argument("--templates", default="data/templates_extracted_500.smi")
+    parser.add_argument(
+        "--ring-context-policy", required=True,
+        choices=["disabled", "audit-only", "conservative", "ring-only", "element-only"],
+        help="RENKIN ring-context guard policy for this run (Issue #72/#242). Required, with no "
+             "default: the guard changes what RENKIN accepts, so a run has to state it rather "
+             "than inherit whatever the adapter falls back to.",
+    )
+    parser.add_argument(
+        "--ring-context-sidecar",
+        help="Ring-context metadata JSON generated from --templates; required unless the policy "
+             "is disabled, and checked against the template file's hash.",
+    )
     parser.add_argument("--public-data-dir", default="data/comparison/aizynthfinder_public_data")
     parser.add_argument("--aizynthfinder-image", default="renkin-compare-66/aizynthfinder:4.4.1")
     parser.add_argument("--syntheseus-container-image")
@@ -236,6 +302,10 @@ def main() -> int:
     parser.add_argument("--value-network", default="")
     args = parser.parse_args()
     args.arm_id = dict(args.arm_id)
+    try:
+        ring_context_provenance(args)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        parser.error(str(exc))
     if args.formal:
         try:
             validate_formal_inputs(args)

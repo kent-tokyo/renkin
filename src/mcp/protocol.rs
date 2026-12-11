@@ -4,6 +4,7 @@
 //! draft schema vendored at `tests/fixtures/mcp/2026-07-28-rc/` — see that
 //! directory's README for exact provenance (commit, SHA-256, license).
 
+use crate::mcp::route_store::RouteStore;
 use crate::mcp::{audit_receipt::AuditReceipt, jsonrpc, tools};
 use serde_json::{Value, json};
 
@@ -22,6 +23,16 @@ pub const INITIALIZE_PROTOCOL_VERSIONS: &[&str] = &[
     "2025-06-18",
     "2025-11-25",
 ];
+
+/// First handshake revision whose `Tool` carries `outputSchema` and whose
+/// `CallToolResult` carries `structuredContent`. Clients that negotiate an
+/// older revision get the frozen 2024-11-05 shapes.
+const FIRST_STRUCTURED_HANDSHAKE_VERSION: &str = "2025-06-18";
+
+fn handshake_supports_structured(version: Option<&str>) -> bool {
+    // Revision identifiers are ISO dates, so string order is date order.
+    version.is_some_and(|v| v >= FIRST_STRUCTURED_HANDSHAKE_VERSION)
+}
 
 /// Picks the protocol version to answer an `initialize` request with: the
 /// client's requested version when supported, otherwise the latest
@@ -48,6 +59,10 @@ pub enum Era {
 
 pub struct McpServer {
     pub era: Era,
+    /// The revision agreed in `initialize` (handshake era only).
+    pub negotiated_version: Option<&'static str>,
+    /// Routes returned in this connection, addressable by `route_id`.
+    pub routes: RouteStore,
 }
 
 impl Default for McpServer {
@@ -58,7 +73,11 @@ impl Default for McpServer {
 
 impl McpServer {
     pub fn new() -> Self {
-        McpServer { era: Era::Unpinned }
+        McpServer {
+            era: Era::Unpinned,
+            negotiated_version: None,
+            routes: RouteStore::default(),
+        }
     }
 
     fn server_info(&self) -> Value {
@@ -94,6 +113,7 @@ impl McpServer {
         match method {
             "initialize" => {
                 self.era = Era::Legacy;
+                self.negotiated_version = Some(negotiate_initialize_version(params));
                 Some(jsonrpc::result_response(
                     id,
                     legacy_initialize_result(&self.server_info(), params),
@@ -141,14 +161,21 @@ impl McpServer {
     /// the v1 fail-closed tool contract in `tools::dispatch_legacy`.
     /// Regression-checked against
     /// `tests/fixtures/mcp/2024-11-05/legacy_transcript_output.jsonl`.
-    fn handle_legacy(&self, id: Value, method: &str, params: &Value) -> Value {
+    fn handle_legacy(&mut self, id: Value, method: &str, params: &Value) -> Value {
+        let structured = handshake_supports_structured(self.negotiated_version);
         match method {
             "initialize" => {
+                self.negotiated_version = Some(negotiate_initialize_version(params));
                 jsonrpc::result_response(id, legacy_initialize_result(&self.server_info(), params))
             }
-            "tools/list" => jsonrpc::result_response(id, legacy_tools_list_result()),
+            "tools/list" => jsonrpc::result_response(id, legacy_tools_list_result(structured)),
             "tools/call" => {
-                jsonrpc::result_response(id, tools::dispatch_legacy(params).to_legacy_value())
+                let outcome = tools::dispatch_legacy(params, &mut self.routes);
+                let mut result = outcome.to_legacy_value();
+                if structured && let Some(content) = outcome.structured {
+                    result["structuredContent"] = content;
+                }
+                jsonrpc::result_response(id, result)
             }
             _ => jsonrpc::error_response(id, jsonrpc::METHOD_NOT_FOUND, "Method not found", None),
         }
@@ -170,7 +197,7 @@ impl McpServer {
         }
     }
 
-    fn dispatch_modern_method(&self, id: Value, method: &str, params: &Value) -> Value {
+    fn dispatch_modern_method(&mut self, id: Value, method: &str, params: &Value) -> Value {
         match method {
             "server/discover" => {
                 jsonrpc::result_response(id, self.wrap_modern(discover_result(), None))
@@ -178,7 +205,7 @@ impl McpServer {
             "tools/list" => {
                 jsonrpc::result_response(id, self.wrap_modern(modern_tools_list_result(), None))
             }
-            "tools/call" => match modern_tools_call(id.clone(), params) {
+            "tools/call" => match modern_tools_call(id.clone(), params, &mut self.routes) {
                 Ok(outcome) => {
                     let (outcome, receipt) = outcome;
                     jsonrpc::result_response(
@@ -222,15 +249,22 @@ fn legacy_initialize_result(server_info: &Value, params: &Value) -> Value {
     })
 }
 
-fn legacy_tools_list_result() -> Value {
+/// `tools/list` for handshake clients. 2024-11-05 and 2025-03-26 get the
+/// frozen legacy shape; 2025-06-18 and later also get each tool's
+/// `outputSchema`, matching the `structuredContent` their calls receive.
+fn legacy_tools_list_result(structured: bool) -> Value {
     let list: Vec<Value> = tools::TOOLS
         .iter()
         .map(|t| {
-            json!({
+            let mut tool = json!({
                 "name": t.name,
                 "description": t.description,
                 "inputSchema": (t.legacy_input_schema)(),
-            })
+            });
+            if structured && let Some(output_schema) = t.modern_output_schema {
+                tool["outputSchema"] = output_schema();
+            }
+            tool
         })
         .collect();
     json!({"tools": list})
@@ -354,6 +388,7 @@ fn validate_modern_meta(params: &Value) -> Result<(), ProtocolError> {
 fn modern_tools_call(
     id: Value,
     params: &Value,
+    routes: &mut RouteStore,
 ) -> Result<(tools::ToolOutcome, AuditReceipt), ProtocolError> {
     let name = params.get("name").and_then(Value::as_str).ok_or_else(|| {
         (
@@ -390,10 +425,11 @@ fn modern_tools_call(
     let outcome = match tools::validate_modern_args(&schema, &args) {
         Err(message) => tools::ToolOutcome::error(format!("invalid arguments: {message}")),
         Ok(()) => {
-            let smiles = args["smiles"]
-                .as_str()
-                .expect("validate_modern_args guarantees a required string \"smiles\"");
-            (def.handler)(smiles, &args)
+            // `smiles` is required by every schema except validate_route /
+            // explain_route, which accept a `route_id` instead; their
+            // handlers check that exactly one was given.
+            let smiles = args["smiles"].as_str().unwrap_or("");
+            (def.handler)(smiles, &args, routes)
         }
     };
     let result = outcome.to_modern_value();

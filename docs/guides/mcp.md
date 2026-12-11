@@ -92,8 +92,8 @@ built binary, so they stay runnable.
 | Tool | Purpose |
 | --- | --- |
 | `find_routes` | Search bounded retrosynthetic routes from a target SMILES. |
-| `validate_route` | Audit route structure, stock coverage, and forward basis. |
-| `explain_route` | Render an existing route and its findings for review. |
+| `validate_route` | Structurally check one route, chosen by `route_id` or the top route for a `smiles`. |
+| `explain_route` | Explain one route by `route_id`, or the top route(s) for a `smiles`. |
 | `find_pareto_routes` | Return routes across explicit cost/quality trade-offs. |
 | `plan_with_constraints` | Plan with explicit stock, cost, element, and family constraints. |
 | `estimate_diversity` | Summarize route-set diversity without claiming experimental independence. |
@@ -102,6 +102,76 @@ built binary, so they stay runnable.
 `tools/list` is authoritative for each argument schema, required fields, and
 stable/experimental status. Clients must reject unknown parameters rather than
 assuming they are ignored.
+
+## Structured results and route selection
+
+`find_routes`, `plan_with_constraints`, and `find_pareto_routes` return a
+`structuredContent` object (declared by each tool's `outputSchema`) next to
+the text. Modern clients and handshake clients that negotiated `2025-06-18`
+or later receive it; `2024-11-05` and `2025-03-26` clients keep the
+text-only result, which also prints each `route_id`.
+
+```json
+{
+  "target": "CC(=O)Oc1ccccc1C(=O)O",
+  "routes": [
+    {
+      "rank": 1, "route_id": "rt-1-744464339ada", "route_hash": "sha256:7444...",
+      "num_steps": 1, "target_in_stock": false,
+      "starting_materials": ["CC=O", "c1cccc(C(O)=O)c1O"],
+      "steps": [{"index": 1, "target": "...", "precursors": ["...", "..."], "template_id": "...", "reaction_family": "..."}],
+      "route_cost": 1.6, "confidence": 1.0, "success_probability": 1.0
+    }
+  ],
+  "search": {
+    "outcome": "routes_found",
+    "stop_reason": "search_exhausted",
+    "stopped_by_budget": [],
+    "truncated_by_budget": false,
+    "routes_returned": 1,
+    "applied": {"depth": 5, "max_routes": 5, "max_expansions": null, "...": "..."}
+  }
+}
+```
+
+`search.outcome` separates the cases an agent must not confuse, without
+parsing text:
+
+| `outcome` | Meaning |
+| --- | --- |
+| `target_in_stock` | A zero-step route is included: the target itself is a stock building block. |
+| `routes_found` | At least one route; `truncated_by_budget` says whether a budget cut the search short. |
+| `no_route_search_exhausted` | The search finished and found nothing within its settings. |
+| `no_route_budget_exhausted` | A budget (`stopped_by_budget`) stopped the search before any route was found. |
+
+### Selecting a route
+
+Every returned route has a `route_id` that is valid for the rest of the stdio
+session. Pass it to `validate_route` or `explain_route` instead of `smiles`,
+and the tool works on that exact route without searching again; the
+`route_hash` and step list in its result match the search result. The
+release scenario is: plan with constraints, pick the second route, validate
+it, explain it.
+
+```jsonl
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"plan_with_constraints","arguments":{"smiles":"CC(=O)Oc1ccccc1C(=O)O","max_steps":2,"max_routes":5}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"validate_route","arguments":{"route_id":"<routes[1].route_id from id 2>"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"explain_route","arguments":{"route_id":"<same route_id>"}}}
+```
+
+`validate_route` lists the checks it actually ran (`checks_performed`:
+SMILES parse, root matches target, step connectivity, per-step atom balance,
+starting materials in the loaded stock) and what it does not judge
+(`not_evaluated`: forward feasibility, conditions, selectivity, yield, safety,
+price). A `pass` verdict covers only the former.
+
+The session keeps at most 256 routes and 8 MiB of route data; the oldest are
+evicted first. An evicted id fails with `route_id expired: ...`, and an id
+this session never issued (for example one from another session) fails with
+`unknown route_id: ...`, both as `isError: true` results. Passing both
+`smiles` and `route_id`, or `depth` / `max_routes` with a `route_id`, is also
+an error. `scripts/mcp_client_scenario.py` runs this scenario with the
+official MCP Python SDK against a built binary.
 
 ## Search budgets
 

@@ -46,6 +46,19 @@ versions.
 - Releases attach prebuilt `renkin` + `renkin-mcp` archives with SHA-256 sums
   for Linux (static musl, x86_64/aarch64), macOS (arm64/x86_64), and Windows
   (x86_64), with `cargo binstall` metadata.
+- MCP route selection: `find_routes`, `plan_with_constraints`, and
+  `find_pareto_routes` declare an `outputSchema` and return
+  `structuredContent` with, per route, a session-scoped `route_id`, a
+  `route_hash`, the step list, and starting materials, plus a `search`
+  section with the applied settings, the stop reason, and an `outcome` that
+  separates "target in stock", "routes found", "no route, search exhausted",
+  and "no route, budget exhausted". `validate_route` and `explain_route` take
+  a `route_id` and work on that exact route without searching again;
+  `validate_route` lists the checks it ran and what it does not evaluate. The
+  per-session store is bounded (256 routes, 8 MiB); expired and unknown ids
+  are explicit errors. Handshake clients on 2025-06-18 or later get the
+  structured output too; 2024-11-05 / 2025-03-26 clients keep the text-only
+  shape, which now prints each `route_id`.
 - `docs/guides/mcp.md` documents the handshake (2024-11-05 to 2025-11-25) and
   modern (`server/discover`, 2026-07-28) sessions separately; both examples
   are executed verbatim by `tests/mcp_cli.rs`, and release binaries are

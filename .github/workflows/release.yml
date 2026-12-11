@@ -110,6 +110,18 @@ jobs:
           scripts/mcp_release_smoke.sh "target/${{ matrix.target }}/release/renkin-mcp${EXT}"
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"ping"}' \
             | "target/${{ matrix.target }}/release/renkin-mcp${EXT}" | grep -q '"result":{}'
+      # Release gate: the official MCP Python SDK drives the shipped binary
+      # through "constrained search -> 2nd route -> validate -> explain" by
+      # route_id in one session (docs/guides/mcp.md#selecting-a-route).
+      - uses: actions/setup-python@v7
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        with:
+          python-version: '3.12'
+      - name: MCP client scenario (official SDK)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          pip install "mcp==2.3.0"
+          python scripts/mcp_client_scenario.py "target/${{ matrix.target }}/release/renkin-mcp"
       - name: Package
         shell: bash
         run: |

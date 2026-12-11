@@ -105,7 +105,9 @@ jobs:
         shell: bash
         run: |
           EXT=""; [[ "${{ matrix.target }}" == *windows* ]] && EXT=".exe"
-          "target/${{ matrix.target }}/release/renkin-mcp${EXT}" --version
+          # Every advertised protocol revision: start, tools/list, one tools/call,
+          # using the sessions from docs/guides/mcp.md verbatim.
+          scripts/mcp_release_smoke.sh "target/${{ matrix.target }}/release/renkin-mcp${EXT}"
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"ping"}' \
             | "target/${{ matrix.target }}/release/renkin-mcp${EXT}" | grep -q '"result":{}'
       - name: Package

@@ -46,6 +46,11 @@ versions.
 - Releases attach prebuilt `renkin` + `renkin-mcp` archives with SHA-256 sums
   for Linux (static musl, x86_64/aarch64), macOS (arm64/x86_64), and Windows
   (x86_64), with `cargo binstall` metadata.
+- `docs/guides/mcp.md` documents the handshake (2024-11-05 to 2025-11-25) and
+  modern (`server/discover`, 2026-07-28) sessions separately; both examples
+  are executed verbatim by `tests/mcp_cli.rs`, and release binaries are
+  smoke-tested through `tools/list` and one `tools/call` for every advertised
+  revision (`scripts/mcp_release_smoke.sh`).
 - Official wheels for Linux riscv64 (manylinux_2_31), musllinux x86_64/aarch64,
   and macOS x86_64.
 
@@ -274,6 +279,11 @@ versions.
 
 ### Fixed
 
+- MCP (2026-07-28): arguments that fail a tool's `inputSchema` are now a tool
+  result with `isError: true` instead of a `-32602` protocol error, matching
+  the released 2026-07-28 schema (checked against the vendored RC schema:
+  the only structural differences are in `subscriptions/listen`, which
+  RENKIN does not implement). Unknown tool names stay `-32602`.
 - A panic inside an MCP request handler now returns a `-32603` internal error
   for that request instead of terminating the server and the client session.
 

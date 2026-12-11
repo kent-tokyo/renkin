@@ -39,7 +39,7 @@ impl ToolOutcome {
         }
     }
 
-    fn error(text: impl Into<String>) -> Self {
+    pub(crate) fn error(text: impl Into<String>) -> Self {
         ToolOutcome {
             text: text.into(),
             structured: None,

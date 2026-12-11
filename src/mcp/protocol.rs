@@ -373,14 +373,29 @@ fn modern_tools_call(
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let schema = (def.modern_input_schema)();
-    if let Err(message) = tools::validate_modern_args(&schema, &args) {
-        return Err((jsonrpc::INVALID_PARAMS, message, None));
+    if !args.is_object() {
+        // A non-object `arguments` does not satisfy the `CallToolRequest`
+        // schema itself, so it stays a protocol error.
+        return Err((
+            jsonrpc::INVALID_PARAMS,
+            "\"arguments\" must be a JSON object".to_string(),
+            None,
+        ));
     }
-    let smiles = args["smiles"]
-        .as_str()
-        .expect("validate_modern_args guarantees a required string \"smiles\"");
-    let outcome = (def.handler)(smiles, &args);
+    let schema = (def.modern_input_schema)();
+    // The released 2026-07-28 schema (`INVALID_PARAMS` docs) moved invalid
+    // tool *arguments* out of the protocol-error bucket: they are reported as
+    // a tool execution error with `isError: true`, so the model sees the
+    // message and can correct its call. Unknown tool names stay -32602.
+    let outcome = match tools::validate_modern_args(&schema, &args) {
+        Err(message) => tools::ToolOutcome::error(format!("invalid arguments: {message}")),
+        Ok(()) => {
+            let smiles = args["smiles"]
+                .as_str()
+                .expect("validate_modern_args guarantees a required string \"smiles\"");
+            (def.handler)(smiles, &args)
+        }
+    };
     let result = outcome.to_modern_value();
     let meta = params.get("_meta").unwrap_or(&Value::Null);
     let task_id = id
@@ -668,11 +683,25 @@ mod tests {
     }
 
     #[test]
-    fn modern_missing_required_argument_is_invalid_params() {
+    fn modern_missing_required_argument_is_tool_error_not_protocol_error() {
         let mut s = McpServer::new();
         let mut params = modern_meta();
         params["name"] = json!("find_routes");
         params["arguments"] = json!({});
+        let resp = s.handle(&req(1, "tools/call", params)).unwrap();
+        assert!(resp.get("error").is_none(), "{resp}");
+        assert_eq!(resp["result"]["isError"], true);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("invalid arguments: "), "{text}");
+        assert!(resp["result"]["_meta"][AuditReceipt::meta_key()].is_object());
+    }
+
+    #[test]
+    fn modern_non_object_arguments_is_invalid_params() {
+        let mut s = McpServer::new();
+        let mut params = modern_meta();
+        params["name"] = json!("find_routes");
+        params["arguments"] = json!(["CCO"]);
         let resp = s.handle(&req(1, "tools/call", params)).unwrap();
         assert_eq!(resp["error"]["code"], jsonrpc::INVALID_PARAMS);
     }

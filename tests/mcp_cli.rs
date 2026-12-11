@@ -217,3 +217,70 @@ fn newer_initialize_revision_is_echoed_and_ping_works_over_stdio() {
     assert_eq!(responses[2]["result"], serde_json::json!({}));
     assert!(responses[3]["result"]["tools"].is_array());
 }
+
+/// Extracts the JSONL block that follows `<!-- mcp-session: <name> -->` in
+/// the MCP guide, so the documented sessions are executed verbatim.
+fn guide_session(name: &str) -> String {
+    let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/guides/mcp.md"))
+        .expect("MCP guide must be readable");
+    let marker = format!("<!-- mcp-session: {name} -->");
+    let after = &guide[guide.find(&marker).expect("session marker must exist") + marker.len()..];
+    let body = &after[after.find("```jsonl\n").expect("jsonl fence") + "```jsonl\n".len()..];
+    body[..body.find("```").expect("closing fence")].to_string()
+}
+
+fn assert_session_lists_and_calls(responses: &[Value]) {
+    let tools = responses
+        .iter()
+        .find(|r| r["id"] == 2)
+        .expect("tools/list response");
+    assert!(
+        tools["result"]["tools"]
+            .as_array()
+            .is_some_and(|t| t.iter().any(|t| t["name"] == "find_routes")),
+        "{tools}"
+    );
+    let call = responses
+        .iter()
+        .find(|r| r["id"] == 3)
+        .expect("tools/call response");
+    assert!(call.get("error").is_none(), "{call}");
+    assert_ne!(call["result"]["isError"], true, "{call}");
+    let text = call["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Routes found:"), "{text}");
+}
+
+#[test]
+fn guide_handshake_session_runs_verbatim() {
+    let responses = run_mcp(&guide_session("handshake"));
+    assert_eq!(
+        responses.len(),
+        3,
+        "one response per request, none for the notification"
+    );
+    assert_eq!(responses[0]["result"]["protocolVersion"], "2025-11-25");
+    assert_session_lists_and_calls(&responses);
+}
+
+#[test]
+fn guide_modern_session_runs_verbatim() {
+    let responses = run_mcp(&guide_session("modern"));
+    assert_eq!(responses.len(), 3);
+    assert_eq!(
+        responses[0]["result"]["supportedVersions"],
+        serde_json::json!(["2026-07-28"])
+    );
+    assert_session_lists_and_calls(&responses);
+}
+
+/// Every revision the server claims to support must get from start-up
+/// through `tools/list` to one successful `tools/call`.
+#[test]
+fn every_advertised_initialize_revision_lists_and_calls_a_tool() {
+    for version in renkin::mcp::protocol::INITIALIZE_PROTOCOL_VERSIONS {
+        let session = guide_session("handshake").replace("2025-11-25", version);
+        let responses = run_mcp(&session);
+        assert_eq!(responses[0]["result"]["protocolVersion"], *version);
+        assert_session_lists_and_calls(&responses);
+    }
+}

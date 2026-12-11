@@ -52,9 +52,40 @@ uses the same archives.
 The first non-notification request pins the connection: `initialize` pins the
 handshake era, and a `server/discover`, `tools/list`, or `tools/call` carrying
 valid modern `_meta` pins the modern era. `ping` is answered with an empty
-result in every state and never pins the connection. Modern clients should
-call `server/discover`, then `tools/list`; tool schemas and effective limits
-are advertised rather than being inferred from this page.
+result in every state and never pins the connection. Tool schemas and
+effective limits are advertised by `tools/list` rather than being inferred
+from this page.
+
+### Handshake clients (2024-11-05 to 2025-11-25)
+
+Send `initialize`, then the `notifications/initialized` notification, then
+use the tools. One JSON object per line on stdin:
+
+<!-- mcp-session: handshake -->
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_routes","arguments":{"smiles":"CC(=O)Oc1ccccc1C(=O)O","depth":2}}}
+```
+
+### Modern clients (2026-07-28)
+
+There is no `initialize`. Every request carries `_meta` with the protocol
+version and client capabilities; `server/discover` returns the supported
+versions and capabilities:
+
+<!-- mcp-session: modern -->
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_routes","arguments":{"smiles":"CC(=O)Oc1ccccc1C(=O)O","depth":2},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+```
+
+Run either block as-is with
+`renkin-mcp < session.jsonl`; each request line gets exactly one response
+line. `tests/mcp_cli.rs` executes both blocks from this page against the
+built binary, so they stay runnable.
 
 ## Tools
 
@@ -117,9 +148,15 @@ this local invocation, not proof of experimental synthesis success.
 The server validates JSON-RPC before tool dispatch:
 
 - malformed JSON is a `-32700` parse error;
-- malformed envelopes or unsupported protocol versions are `-32600` invalid
-  requests;
-- unknown methods are `-32601`;
+- malformed envelopes, and a tool call sent before the era is known, are
+  `-32600` invalid requests;
+- a modern request for an unsupported protocol version is `-32022`, with the
+  supported versions in `error.data`;
+- unknown methods are `-32601`; an unknown tool name, a missing or malformed
+  `_meta`, or a non-object `arguments` is `-32602`;
+- arguments that do not match the tool's `inputSchema` are a tool result with
+  `isError: true` and an `invalid arguments: ...` message, as the released
+  2026-07-28 schema requires, so the model can correct the call;
 - a request whose handler panics gets a `-32603` internal error with its id,
   and the server keeps serving the session;
 - notifications produce no response;

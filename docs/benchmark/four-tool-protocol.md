@@ -436,7 +436,50 @@ Consequences for this protocol:
   ceiling that it runs outside the enforced container or with a raised limit,
   recorded either way.
 
-### Cohort: frozen as `four-tool-20261209-001`
+### Version-to-version speed needs an interleaved A/B in one window
+
+Measured 2026-12-11 on the validation host, and recorded because it nearly
+produced a false claim.
+
+The 10-target VAL smoke took 3m52s (wall 232.58 s, user 196.30 s) on one commit
+and 1m55s on the next, with the 10 `route_artifact_sha256` values byte-identical
+across both. Three consecutive repeats of the faster commit spread by about 1%,
+which looks like proof that the difference is the code. It was not. An
+interleaved A/B/A/B of the two binaries, built from the two commits and run
+back to back in one window with the runner, templates, stock and aggregator all
+held fixed, gave:
+
+| run | binary | wall (s) | user (s) | p50 (ms) | p95 (ms) |
+|---|---|---:|---:|---:|---:|
+| 1 | A (older) | 113.64 | 136.42 | 1175.4 | 1610.3 |
+| 2 | B (newer) | 111.96 | 134.58 | 1139.7 | 1589.7 |
+| 3 | A (older) | 111.49 | 134.73 | 1148.3 | 1592.1 |
+| 4 | B (newer) | 112.44 | 135.60 | 1128.0 | 1618.9 |
+
+A's fastest run beats both of B's. The two are indistinguishable, and the
+older commit was never slow: the first measurement window was. The diff backed
+this up — the newer commit touches no search, scoring, candidate or chem_env
+code, and `Cargo.lock` is unchanged, so there was no mechanism for a 2x gain.
+
+Two rules follow, and they apply to the publication host as much as to a
+laptop:
+
+1. **A set of repeats run back to back measures the stability of that window,
+   not comparability with another window.** The spread within a window was
+   about 2% on wall time and 4% on p50 here; across windows the same binary
+   moved by more than 2x.
+2. **Compare versions only interleaved, in one window, changing one thing.**
+   Here only the path passed to `--renkin` changed; everything else, including
+   the Python runner and the aggregator, stayed at one commit, so the only
+   confound left was the binary.
+
+`user` CPU time is the tell. It fell from 196 s to 135 s for identical work,
+which I/O contention cannot explain but a lower clock — thermal state,
+efficiency cores, another process competing — does. A wall-clock difference
+with flat user time is worth chasing; one where user time moves with it is
+usually the machine.
+
+## Cohort: frozen as `four-tool-20261209-001`
 
 The new cohort required above is frozen. N is 690, not 500: the registered
 development-only alternative puts the sample size for 0.80 power at 690, so 500

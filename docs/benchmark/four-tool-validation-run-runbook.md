@@ -284,6 +284,16 @@ Anything produced by a four-tool run before this fix understates the RENKIN and
 AiZynthFinder strict endpoint and overstates their audit failures. Re-derive
 from the legacy `*.jsonl` rows rather than trusting an old `report.json`.
 
+Re-run after the fix, on `9644d4d`: `strict_route_to_shared_stock` 8/8
+(rate 1.0, Wilson 95% 0.676-1.000), `common_audit_status` `pass=8,
+not_measured=2`, `planning_elapsed_ms` empty on all 10 rows so the arm drops
+out of `arms_reporting_planning_time`, and 10/10 `completed` with 8/10
+`route_found` reproduced. The 10 `route_artifact_sha256` values are identical
+to the pre-fix run, so the fix moved the reporting and nothing else.
+
+The timings from these runs are not usable as a version comparison; see the
+protocol's section on interleaved A/B.
+
 Two rows carried `stereo_center_count_mismatch` warnings
 (`uspto50k_val#L4762` ×3, `uspto50k_val#L3863` ×1); nothing crashed.
 

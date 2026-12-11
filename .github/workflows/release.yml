@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - 'v*'
+  # Manual run = check the trusted-publisher registrations on PyPI / npm /
+  # crates.io WITHOUT publishing anything (only the verify-* jobs run).
+  workflow_dispatch:
 
 permissions: {}
 
@@ -11,6 +14,7 @@ jobs:
   # ── Python wheels (5 targets) ─────────────────────────────────────────────
   build-wheels:
     name: Wheel · ${{ matrix.target }} (${{ matrix.os }})
+    if: github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -44,6 +48,7 @@ jobs:
   # ── Source distribution ───────────────────────────────────────────────────
   build-sdist:
     name: Source distribution
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -73,18 +78,33 @@ jobs:
           merge-multiple: true
           path: dist/
       - run: ls -lh dist/
+      # Trusted publishing first: if PyPI accepts this workflow's OIDC token,
+      # publish with an empty password (= OIDC). Otherwise fall back to the
+      # PYPI_TOKEN secret so a release never breaks during the migration.
+      - name: Probe PyPI trusted publishing
+        id: oidc
+        continue-on-error: true
+        run: |
+          AUD=$(curl -sSf https://pypi.org/_/oidc/audience | jq -r .audience)
+          JWT=$(curl -sSf -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD}" | jq -r .value)
+          jq -n --arg t "$JWT" '{token:$t}' \
+            | curl -sSf -X POST -H 'Content-Type: application/json' --data @- \
+              https://pypi.org/_/oidc/mint-token | jq -e .success >/dev/null
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
-          password: ${{ secrets.PYPI_TOKEN }}
+          password: ${{ steps.oidc.outcome == 'success' && '' || secrets.PYPI_TOKEN }}
           skip-existing: true
 
   # ── Publish to npm (WASM) ─────────────────────────────────────────────────
   publish-npm:
     name: Publish → npm
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write   # npm trusted publishing (OIDC) + provenance
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -96,8 +116,13 @@ jobs:
       - run: wasm-pack build --target web --no-default-features
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
+      # Trusted publishing needs npm >= 11.5.1.
+      - run: npm install -g npm@latest && npm --version
+      # npm tries OIDC (trusted publishing) first and only falls back to
+      # NODE_AUTH_TOKEN if no trusted publisher is registered. Provenance is
+      # attached automatically when OIDC is used.
       - name: Publish (skip if already published)
         working-directory: pkg
         run: |
@@ -113,29 +138,41 @@ jobs:
   # ── Publish to crates.io ──────────────────────────────────────────────────
   publish-crates:
     name: Publish → crates.io
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write   # crates.io trusted publishing (OIDC)
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Short-lived token via trusted publishing; revoked automatically when
+      # the job ends. Falls back to CARGO_REGISTRY_TOKEN if not registered.
+      - name: Authenticate with crates.io (trusted publishing)
+        id: auth
+        continue-on-error: true
+        uses: rust-lang/crates-io-auth-action@v1
       - name: Publish (skip if already published)
         env:
           TAG: ${{ github.ref_name }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+          AUTH_MODE: ${{ steps.auth.outputs.token && 'trusted publishing' || 'CARGO_REGISTRY_TOKEN secret' }}
         run: |
           VERSION="${TAG#v}"
           if curl -sf -H "User-Agent: renkin-release (github.com/kent-tokyo/renkin)" \
               "https://crates.io/api/v1/crates/renkin/${VERSION}" >/dev/null; then
             echo "renkin@${VERSION} already published, skipping"
           else
-            cargo publish --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
+            echo "Publishing with: ${AUTH_MODE}"
+            cargo publish
           fi
 
   # ── Smoke test PyPI ───────────────────────────────────────────────────────
   smoke-pypi:
     name: Smoke test → PyPI
     needs: [publish-pypi]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions: {}
     env:
@@ -156,6 +193,7 @@ jobs:
   github-release:
     name: GitHub Release
     needs: [publish-pypi, publish-npm, publish-crates, smoke-pypi]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -194,3 +232,61 @@ jobs:
           else
             gh release upload "${TAG}" "${ASSET}"
           fi
+
+  # ── Trusted-publishing check (manual run only; publishes nothing) ─────────
+  # Actions → Release → "Run workflow". Each job asks the registry to exchange
+  # this workflow's OIDC token for a short-lived token and reports ✅/❌.
+  verify-trusted-publishing-pypi:
+    name: Verify trusted publishing → PyPI
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - run: |
+          AUD=$(curl -sSf https://pypi.org/_/oidc/audience | jq -r .audience)
+          JWT=$(curl -sSf -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD}" | jq -r .value)
+          RES=$(jq -n --arg t "$JWT" '{token:$t}' \
+            | curl -sS -X POST -H 'Content-Type: application/json' --data @- \
+              https://pypi.org/_/oidc/mint-token)
+          if echo "$RES" | jq -e .success >/dev/null; then
+            echo "✅ PyPI trusted publisher OK" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "$RES" | jq '{message, errors}'
+            echo "❌ PyPI trusted publisher not accepted" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  verify-trusted-publishing-npm:
+    name: Verify trusted publishing → npm
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - run: |
+          JWT=$(curl -sSf -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org" | jq -r .value)
+          CODE=$(curl -sS -o /tmp/res.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${JWT}" \
+            https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/renkin)
+          if [ "$CODE" = "201" ] || [ "$CODE" = "200" ]; then
+            echo "✅ npm trusted publisher OK" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            jq 'del(.token)' /tmp/res.json 2>/dev/null || true
+            echo "❌ npm trusted publisher not accepted (HTTP ${CODE})" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  verify-trusted-publishing-crates:
+    name: Verify trusted publishing → crates.io
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      # Mints a token and revokes it again in the post step.
+      - uses: rust-lang/crates-io-auth-action@v1
+      - run: echo "✅ crates.io trusted publisher OK" | tee -a "$GITHUB_STEP_SUMMARY"

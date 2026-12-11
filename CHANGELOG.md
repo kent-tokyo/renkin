@@ -8,6 +8,10 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Release workflow publishes to PyPI, npm and crates.io via trusted publishing (GitHub Actions OIDC) when a trusted publisher is registered, falling back to the `PYPI_TOKEN` / `NPM_TOKEN` / `CARGO_REGISTRY_TOKEN` secrets otherwise. npm releases now carry provenance. A manual run of the Release workflow checks the registrations without publishing.
+
 ## [1.0.16] - 2026-12-10 "Constraint-Aware Search and Bring-Your-Own Models"
 
 ### Upgrade notes

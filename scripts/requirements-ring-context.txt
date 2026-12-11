@@ -22,4 +22,4 @@
 rdkit==2026.9.3
 rdchiral==1.1.0
 datasets==5.2.0
-huggingface_hub==2.5.0
+huggingface_hub==2.6.0

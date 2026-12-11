@@ -31,16 +31,33 @@ Phase 55のRSSとtime-to-first-routeは`not_measured`のままである。covera
 
 | 順位 | Track | Status | 次の成果物 | 完了条件 |
 | --- | --- | --- | --- | --- |
-| P0 | **55.0 Performance receipt** | Active | cold/warm、process-tree RSS、first-route event、timeoutを定義した補足measurement contract | 両armの同一資源条件・入力hash・raw rowを保存し、未計測値を推測で埋めない |
-| P0 | **O8.3 Interop + browser evidence** | Planned | SynPlanner 1.7.0のfield別loss reportと、local input artifact→audit→exportのbrowser導線 | preserved/normalized/inferred/dropped/unsupportedをfieldごとに表示し、remote取得や無断修正をしない |
+| P0 | **S1 AND/OR graph search** | Planned | 分子単位の価値更新を持つAND/ORグラフ探索（`SearchStrategy`の新しい選択肢として、既存のA*/beamは不変） | 同一cohort・stock・budgetで、既存のbeamより解けるtarget数が増え、invalid/regressionがない。2026-12の計測では既存探索への価値backup移植は効果がなかったため、展開数ではなく解けた集合で判定する |
+| P0 | **R1 Reaction rule extraction pipeline** | Planned | 反応データからルールを抽出・検証・選別し、`--templates`/`templates_path`へ渡すまでの再現可能なpipeline | 入力datasetのrevision、抽出設定、出力hashをmanifestに残し、`renkin doctor templates`/`validate_templates`を通し、同一cohortでの到達率を報告する |
+| P0 | **M1 MCP route selection** | Active | 検索結果の経路を`route_id`で選び、再検索せずに`validate_route`/`explain_route`が直接扱う（初回リリースは第3段階まで） | 選んだ経路が検索結果とbyte一致で検証・説明され、`route_id`の不一致や失効は明示的なerrorになる |
+| P1 | **55.0 Four-tool benchmark** | Active | 凍結cohort `four-tool-20261209-001`でのMac検証run（VAL targetのみ）と、Linux機での公表用run | 全armの同一資源条件・入力hash・ring-context policy・raw rowを保存し、未計測値を推測で埋めない |
+| P1 | **Issue #296 remainder** | Planned | `max_routes`が大きいときの早期停止、`--beam-width`既定値の見直し | 既定変更は出力が変わる利用者向けのupgrade noteと、同一cohortでの解けた集合の比較を伴う |
 | P1 | **55.x Accuracy diagnosis** | Gated | 失敗targetの最初の損失点に対応する単一仮説のA/B | 同一cohort・stock・budgetで、invalid/regressionなしを確認してから採用 |
-| P1 | **O8.4 Bounded repair proposal** | Planned | 1〜2 protecting-group familyだけのopt-in修正提案 | 元routeとbefore/after hash、追加stock、残存riskを保持し、全候補を再監査 |
+| P2 | **O8.3 Interop + browser evidence** | Planned | SynPlanner 1.7.0のfield別loss reportと、local input artifact→audit→exportのbrowser導線 | preserved/normalized/inferred/dropped/unsupportedをfieldごとに表示し、remote取得や無断修正をしない |
+| P2 | **O8.4 Bounded repair proposal** | Planned | 1〜2 protecting-group familyだけのopt-in修正提案 | 元routeとbefore/after hash、追加stock、残存riskを保持し、全候補を再監査 |
 | P2 | **O7 operational validation** | Continuous | 実procedureとsource artifactの追加検証 | 不足量・条件・単位は`not_evaluable`のまま残す |
 | P2 | **Upstream compatibility** | Continuous | AiZynthFinder 4.4.1、Syntheseus 0.8.0、SynPlanner fixtureの回帰 | upstream release/tag/assetを固定し、adapterの対応範囲を過大主張しない |
 
 ## Track detail
 
-### 55.0 — performance receipt
+### S1 / R1 — search and reaction coverage
+
+2026-12の計測（Issue #296）では、無制限A*のfrontier爆発はbeamでほぼ除去済みで、
+解けるtargetを律速しているのは単段の化学知識だった。したがってS1は探索方式を
+入れ替えるだけでなく、R1で増やしたルールと組み合わせて、同一条件での到達率で
+評価する。どちらも既定の探索出力を黙って変えず、明示的な選択肢として追加する。
+
+### M1 — MCP route selection
+
+agentが検索結果から経路を1つ選び、同じ経路を再検索なしで検証・説明できることを
+優先する。経路の受け渡しは`route_id`で行い、任意の外部route import（製品境界の
+非目標）には広げない。
+
+### 55.0 — four-tool benchmark / performance receipt
 
 まず比較の定義を固定する。対象tool、revision/model、stock、template、cohort、
 CPU/RAM/network制約、cold/warmの扱い、timeout、first-routeの時点、RSSの取得方法を

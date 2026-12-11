@@ -91,6 +91,152 @@ type ToolHandler = fn(smiles: &str, args: &Value) -> ToolOutcome;
 
 const MAX_STANDARD_TIMEOUT_SECS: u64 = 3_600;
 
+/// Deterministic search-budget arguments shared by the planning tools
+/// (issue #296, item 2).
+///
+/// The native CLI and the Python binding have carried these budgets for
+/// several releases (`--beam-width`, `--max-expansions`, `--max-tree-size`,
+/// `--max-branching`, `--exclude-target-from-stock`, `--time-limit-secs`);
+/// the MCP surface accepted only `depth` and `max_routes`, so an agent had
+/// no way to bound a search except by depth. Parsing lives here once so
+/// every tool rejects the same values with the same message, and so the
+/// bounds advertised in `tools/list` have exactly one enforcement path.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct SearchBudget {
+    /// `0` = unlimited frontier (A*), the default.
+    beam_width: usize,
+    max_expansions: Option<u64>,
+    max_tree_size: Option<u64>,
+    max_branching: Option<usize>,
+    exclude_target_from_stock: bool,
+    timeout_secs: Option<u64>,
+}
+
+/// Reject a `Some(0)`: these budgets are "unlimited when absent", and a zero
+/// would otherwise mean "stop before doing anything", which no caller wants
+/// and which the CLI rejects too.
+fn positive_u64_arg(args: &Value, name: &str) -> Result<Option<u64>, String> {
+    match args.get(name).and_then(Value::as_u64) {
+        None => Ok(None),
+        Some(0) => Err(format!("{name} must be a positive integer")),
+        Some(value) => Ok(Some(value)),
+    }
+}
+
+impl SearchBudget {
+    fn from_args(args: &Value) -> Result<Self, String> {
+        let beam_width = bounded_usize_arg(args, "beam_width", 0)?;
+        let max_branching = match positive_u64_arg(args, "max_branching")? {
+            None => None,
+            Some(value) => Some(
+                usize::try_from(value)
+                    .map_err(|_| "resource_exhausted: max_branching exceeds platform size range")?,
+            ),
+        };
+        let timeout_secs = match positive_u64_arg(args, "timeout_secs")? {
+            Some(seconds) if seconds > MAX_STANDARD_TIMEOUT_SECS => {
+                return Err(format!(
+                    "resource_exhausted: timeout_secs exceeds {MAX_STANDARD_TIMEOUT_SECS}"
+                ));
+            }
+            other => other,
+        };
+        Ok(Self {
+            beam_width,
+            max_expansions: positive_u64_arg(args, "max_expansions")?,
+            max_tree_size: positive_u64_arg(args, "max_tree_size")?,
+            max_branching,
+            exclude_target_from_stock: args["exclude_target_from_stock"].as_bool().unwrap_or(false),
+            timeout_secs,
+        })
+    }
+
+    /// Everything except the wall-clock budget, which is a `SearchControl`
+    /// rather than a `SearchConfig` field.
+    fn apply(&self, config: &mut SearchConfig) {
+        config.beam_width = self.beam_width;
+        config.max_expansions = self.max_expansions;
+        config.max_tree_size = self.max_tree_size;
+        config.max_branching = self.max_branching;
+        config.exclude_target_from_stock = self.exclude_target_from_stock;
+    }
+
+    /// `true` when any budget other than the timeout was requested -- used to
+    /// refuse them where the search path cannot honor them (coverage mode).
+    fn has_config_budget(&self) -> bool {
+        self.beam_width != 0
+            || self.max_expansions.is_some()
+            || self.max_tree_size.is_some()
+            || self.max_branching.is_some()
+            || self.exclude_target_from_stock
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn control(&self) -> search::SearchControl {
+        match self.timeout_secs {
+            Some(seconds) => {
+                search::SearchControl::with_timeout(std::time::Duration::from_secs(seconds))
+            }
+            None => search::SearchControl::unlimited(),
+        }
+    }
+}
+
+/// One search call that honors a [`SearchBudget`]'s wall-clock part too.
+/// Returns the routes, the stats, and the termination reason, so a caller can
+/// report what stopped the search without knowing whether a control was used.
+fn run_search(
+    engine: &crate::search::SearchEngine,
+    smiles: &str,
+    config: &SearchConfig,
+    budget: &SearchBudget,
+) -> Result<
+    (
+        Vec<search::Route>,
+        search::SearchStats,
+        search::SearchTermination,
+    ),
+    String,
+> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let result = engine
+            .find_routes_with_control(smiles, config, &budget.control())
+            .map_err(|error| format!("search error: {error}"))?;
+        Ok((result.routes, result.stats, result.termination))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if budget.timeout_secs.is_some() {
+            return Err("timeout_secs is unavailable on wasm32".to_string());
+        }
+        let (routes, stats) = engine
+            .find_routes(smiles, config)
+            .map_err(|error| format!("search error: {error}"))?;
+        Ok((routes, stats, search::SearchTermination::Completed))
+    }
+}
+
+/// Which budget, if any, ended the search -- so an agent can tell a complete
+/// answer from a truncated one and knows which knob to raise.
+fn budget_summary(stats: &search::SearchStats, termination: search::SearchTermination) -> String {
+    let mut reasons: Vec<&str> = Vec::new();
+    if termination == search::SearchTermination::DeadlineExceeded {
+        reasons.push("timeout_secs");
+    }
+    if stats.expansion_limit_reached {
+        reasons.push("max_expansions");
+    }
+    if stats.tree_size_limit_reached {
+        reasons.push("max_tree_size");
+    }
+    if reasons.is_empty() {
+        String::new()
+    } else {
+        format!("Search stopped by budget: {}\n\n", reasons.join(", "))
+    }
+}
+
 pub struct ToolDefinition {
     pub name: &'static str,
     pub title: &'static str,
@@ -211,8 +357,19 @@ pub fn capability_contract() -> Value {
             "max_routes": 100,
             "max_candidate_trace": search::MAX_CANDIDATE_TRACE,
             "search_modes": ["standard", "coverage"],
+            "search_strategies": ["a_star", "beam"],
             "standard_timeout_secs": {"minimum": 1, "maximum": MAX_STANDARD_TIMEOUT_SECS},
             "coverage_stage2_timeout": true,
+            "budgets": [
+                "beam_width",
+                "max_expansions",
+                "max_tree_size",
+                "max_branching",
+                "exclude_target_from_stock",
+                "timeout_secs",
+            ],
+            "budget_tools": ["find_routes", "find_pareto_routes", "plan_with_constraints"],
+            "in_search_route_constraints": true,
             "request_cancel": "not_supported",
         },
         "refusals": {
@@ -356,19 +513,23 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
         Some(seconds) => Some(std::time::Duration::from_secs(seconds)),
         None => None,
     };
-    let timeout = match args["timeout_secs"].as_u64() {
-        Some(0) => return ToolOutcome::error("timeout_secs must be a positive integer"),
-        Some(seconds) if seconds > MAX_STANDARD_TIMEOUT_SECS => {
-            return ToolOutcome::error(format!(
-                "resource_exhausted: timeout_secs exceeds {MAX_STANDARD_TIMEOUT_SECS}"
-            ));
-        }
-        Some(seconds) => Some(std::time::Duration::from_secs(seconds)),
-        None => None,
+    let budget = match SearchBudget::from_args(args) {
+        Ok(budget) => budget,
+        Err(error) => return ToolOutcome::error(error),
     };
+    let timeout = budget.timeout_secs.map(std::time::Duration::from_secs);
     if search_mode == "coverage" && timeout.is_some() {
         return ToolOutcome::error(
             "timeout_secs requires search_mode=standard; use coverage_timeout_secs for coverage",
+        );
+    }
+    // Coverage mode runs two staged searches of its own; the deterministic
+    // budgets below are a standard-search contract, so refuse them here
+    // rather than accept them and silently not apply them.
+    if search_mode == "coverage" && budget.has_config_budget() {
+        return ToolOutcome::error(
+            "beam_width, max_expansions, max_tree_size, max_branching and \
+             exclude_target_from_stock require search_mode=standard",
         );
     }
     if search_mode == "standard" && (coverage_path.is_some() || coverage_timeout.is_some()) {
@@ -385,7 +546,7 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
     };
 
     let engine = search_engine();
-    let config = SearchConfig {
+    let mut config = SearchConfig {
         max_depth: depth,
         max_routes,
         forbidden_elements: elem_symbols_to_mask(avoid),
@@ -393,6 +554,7 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
         candidate_trace_cap: candidate_trace_limit,
         ..Default::default()
     };
+    budget.apply(&mut config);
 
     #[cfg(target_arch = "wasm32")]
     let _ = coverage_path;
@@ -447,9 +609,8 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
                         Ok(result) => result,
                         Err(e) => return ToolOutcome::error(format!("search error: {e}")),
                     };
-                    let summary = (result.termination
-                        == search::SearchTermination::DeadlineExceeded)
-                        .then(|| "Search termination: deadline_exceeded\n\n".to_string());
+                    let summary = budget_summary(&result.stats, result.termination);
+                    let summary = (!summary.is_empty()).then_some(summary);
                     (result.routes, result.stats, summary)
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -463,7 +624,8 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
                     Ok(r) => r,
                     Err(e) => return ToolOutcome::error(format!("search error: {e}")),
                 };
-                (result.0, result.1, None::<String>)
+                let summary = budget_summary(&result.1, search::SearchTermination::Completed);
+                (result.0, result.1, (!summary.is_empty()).then_some(summary))
             }
         }
     };
@@ -542,6 +704,20 @@ fn handle_explain_route(smiles: &str, args: &Value) -> ToolOutcome {
     ToolOutcome::ok(text)
 }
 
+fn comma_list(args: &Value, key: &str) -> Vec<String> {
+    args[key]
+        .as_str()
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
@@ -558,18 +734,6 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     {
         return ToolOutcome::error(error.to_string());
     }
-    let avoid_bbs: Option<Vec<String>> = args["avoid_building_blocks"].as_str().map(|value| {
-        value
-            .split(',')
-            .map(|item| item.trim().to_string())
-            .collect()
-    });
-    let require_bbs: Option<Vec<String>> = args["require_building_blocks"].as_str().map(|value| {
-        value
-            .split(',')
-            .map(|item| item.trim().to_string())
-            .collect()
-    });
     let max_steps = match bounded_usize_arg(args, "max_steps", 0) {
         Ok(0) => None,
         Ok(value) => Some(value),
@@ -585,101 +749,83 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     ) {
         return ToolOutcome::error(message);
     }
-    let require_fams: Option<Vec<String>> =
-        args["require_reaction_families"].as_str().map(|value| {
-            value
-                .split(',')
-                .map(|item| item.trim().to_string())
-                .collect()
-        });
-    let avoid_fams: Option<Vec<String>> = args["avoid_reaction_families"].as_str().map(|value| {
-        value
-            .split(',')
-            .map(|item| item.trim().to_string())
-            .collect()
-    });
-    let prefer_fams: Option<Vec<String>> = args["prefer_reaction_families"]
-        .as_str()
-        .map(|s| s.split(',').map(|f| f.trim().to_string()).collect());
+    let prefer_fams = comma_list(args, "prefer_reaction_families");
+
+    // Issue #296: every clause below is handed to the search itself rather
+    // than applied to its result. The search therefore keeps looking until
+    // it has `max_routes` *eligible* routes (or a budget stops it), instead
+    // of stopping at `max_routes` unconstrained routes and then discarding
+    // the ones that do not qualify -- which silently dropped eligible routes
+    // that lay just outside the unconstrained budget.
+    let route_constraints = crate::constraints::RouteConstraints {
+        max_steps,
+        max_route_cost,
+        min_confidence,
+        min_success_probability: min_success_prob,
+        avoid_building_blocks: comma_list(args, "avoid_building_blocks"),
+        require_building_blocks: comma_list(args, "require_building_blocks"),
+        require_reaction_families: comma_list(args, "require_reaction_families"),
+        avoid_reaction_families: comma_list(args, "avoid_reaction_families"),
+        forbidden_elements: 0,
+        required_elements: 0,
+    };
+
+    let budget = match SearchBudget::from_args(args) {
+        Ok(budget) => budget,
+        Err(error) => return ToolOutcome::error(error),
+    };
 
     let engine = search_engine();
-    let config = SearchConfig {
+    let mut config = SearchConfig {
         max_depth: depth,
         max_routes,
         forbidden_elements: elem_symbols_to_mask(avoid),
         required_element_present: elem_symbols_to_mask(require),
+        route_constraints,
         ..Default::default()
     };
-    let (mut routes, _) = match engine.find_routes(smiles, &config) {
-        Ok(r) => r,
-        Err(e) => return ToolOutcome::error(format!("search error: {e}")),
+    budget.apply(&mut config);
+    let (mut routes, stats, termination) = match run_search(engine, smiles, &config, &budget) {
+        Ok(result) => result,
+        Err(error) => return ToolOutcome::error(error),
     };
 
-    // Apply post-filters
-    if let Some(n) = max_steps {
-        routes.retain(|r| r.steps.len() <= n);
-    }
-    if let Some(ref blocked) = avoid_bbs {
-        routes.retain(|route| {
-            !route
-                .building_blocks
-                .iter()
-                .any(|bb| blocked.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(ref required) = require_bbs {
-        routes.retain(|route| {
-            route
-                .building_blocks
-                .iter()
-                .any(|bb| required.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(max_cost) = max_route_cost {
-        routes.retain(|r| r.route_cost <= max_cost);
-    }
-    if let Some(v) = min_confidence {
-        routes.retain(|r| r.confidence >= v);
-    }
-    if let Some(v) = min_success_prob {
-        routes.retain(|r| r.success_probability >= v);
-    }
-    if let Some(ref fams) = require_fams {
-        routes.retain(|route| {
-            route.steps.iter().any(|step| {
+    // Ordering-only preference, the one clause that is not an eligibility
+    // test: it reorders the eligible set and never removes a route.
+    if !prefer_fams.is_empty() {
+        routes.sort_by_key(|route| {
+            let has = route.steps.iter().any(|step| {
                 step.reaction_family
                     .as_deref()
-                    .is_some_and(|family| fams.iter().any(|required| required == family))
-            })
-        });
-    }
-    if let Some(ref fams) = avoid_fams {
-        routes.retain(|route| {
-            !route.steps.iter().any(|step| {
-                step.reaction_family
-                    .as_deref()
-                    .is_some_and(|family| fams.iter().any(|avoided| avoided == family))
-            })
-        });
-    }
-    if let Some(ref fams) = prefer_fams {
-        routes.sort_by_key(|r| {
-            let has = r.steps.iter().any(|s| {
-                s.reaction_family
-                    .as_deref()
-                    .is_some_and(|f| fams.iter().any(|p| p == f))
+                    .is_some_and(|family| prefer_fams.iter().any(|preferred| preferred == family))
             });
-            u8::from(!has)
+            u8::from(!has) // preferred first (0), others after (1)
         });
     }
 
+    let budget_note = budget_summary(&stats, termination);
     if routes.is_empty() {
+        let rejected = stats.route_constraints.rejected;
+        if rejected > 0 {
+            let clauses = stats
+                .route_constraints
+                .by_clause
+                .iter()
+                .map(|(clause, count)| format!("{clause}={count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return ToolOutcome::ok(format!(
+                "{budget_note}No routes found for {smiles} matching the given constraints. \
+                 {rejected} complete route(s) were found and rejected by the \
+                 constraints ({clauses}); the search was not cut short by them."
+            ));
+        }
         return ToolOutcome::ok(format!(
-            "No routes found for {smiles} matching the given constraints."
+            "{budget_note}No routes found for {smiles} matching the given constraints."
         ));
     }
     let mut text = format!(
-        "Target: {smiles}\nRoutes after constraints: {}\n\n",
+        "{budget_note}Target: {smiles}\nRoutes after constraints: {}\n\n",
         routes.len()
     );
     for (i, route) in routes.iter().enumerate() {
@@ -690,6 +836,12 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
             route.success_probability,
             route.route_cost,
             route.building_blocks.join(", ")
+        ));
+    }
+    if stats.route_constraints.rejected > 0 {
+        text.push_str(&format!(
+            "Rejected by constraints during search: {}\n",
+            stats.route_constraints.rejected
         ));
     }
     ToolOutcome::ok(text)
@@ -708,18 +860,25 @@ fn handle_find_pareto_routes(smiles: &str, args: &Value) -> ToolOutcome {
         .as_str()
         .unwrap_or("cost:min,success_probability:max,steps:min");
 
+    let budget = match SearchBudget::from_args(args) {
+        Ok(budget) => budget,
+        Err(error) => return ToolOutcome::error(error),
+    };
+
     let engine = search_engine();
-    let config = SearchConfig {
+    let mut config = SearchConfig {
         max_depth: depth,
         max_routes,
         ..Default::default()
     };
-    let (routes, _) = match engine.find_routes(smiles, &config) {
-        Ok(r) => r,
-        Err(e) => return ToolOutcome::error(format!("search error: {e}")),
+    budget.apply(&mut config);
+    let (routes, stats, termination) = match run_search(engine, smiles, &config, &budget) {
+        Ok(result) => result,
+        Err(error) => return ToolOutcome::error(error),
     };
+    let budget_note = budget_summary(&stats, termination);
     if routes.is_empty() {
-        return ToolOutcome::ok(format!("No routes found for {smiles}."));
+        return ToolOutcome::ok(format!("{budget_note}No routes found for {smiles}."));
     }
 
     // ponytail: duplicated from main.rs — lift to lib if a 3rd caller appears.
@@ -727,7 +886,7 @@ fn handle_find_pareto_routes(smiles: &str, args: &Value) -> ToolOutcome {
     let front = mcp_pareto_front(&routes, &objs);
 
     let mut text = format!(
-        "Target: {smiles}\nSearched: {} routes  Pareto front: {} routes\nObjectives: {}\n\n",
+        "{budget_note}Target: {smiles}\nSearched: {} routes  Pareto front: {} routes\nObjectives: {}\n\n",
         routes.len(),
         front.len(),
         obj_spec
@@ -1155,7 +1314,12 @@ fn legacy_schema_find_routes() -> Value {
             "coverage_templates": {"type": "string", "description": "Stage-2 template file; required when search_mode is coverage. Invalid or empty files fail loudly."},
             "coverage_timeout_secs": {"type": "integer", "minimum": 1, "description": "Optional cooperative Stage-2 timeout in seconds."},
             "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Optional cooperative timeout for standard search, in seconds."},
-            "candidate_trace_limit": {"type": "integer", "minimum": 0, "description": "Optional maximum number of candidate-level crowd-out trace records; adds a diagnostic section to the response."}
+            "candidate_trace_limit": {"type": "integer", "minimum": 0, "description": "Optional maximum number of candidate-level crowd-out trace records; adds a diagnostic section to the response."},
+            "beam_width": {"type": "integer", "description": "Beam search width; 0 (default) is the unlimited A* frontier"},
+            "max_expansions": {"type": "integer", "minimum": 1, "description": "Deterministic expansion budget (Syntheseus/AiZynthFinder iteration limit); reproducible across machines, unlike a timeout"},
+            "max_tree_size": {"type": "integer", "minimum": 1, "description": "Stop once this many search nodes exist (SynPlanner max_tree_size); a deterministic memory bound"},
+            "max_branching": {"type": "integer", "minimum": 1, "description": "Keep at most this many distinct precursor sets per expanded molecule, cheapest first (ASKCOS max_branching / AiZynthFinder cutoff_number)"},
+            "exclude_target_from_stock": {"type": "boolean", "description": "Never treat the target itself as stock, so an in-stock target still gets synthesis routes"}
         },
         "required": ["smiles"]
     })
@@ -1191,7 +1355,13 @@ fn legacy_schema_find_pareto_routes() -> Value {
             "smiles": {"type": "string", "description": "Target molecule SMILES"},
             "depth": {"type": "integer", "description": "Max search depth (default: 5)"},
             "max_routes": {"type": "integer", "description": "Routes to search before computing Pareto front (default: 10)"},
-            "objectives": {"type": "string", "description": "Comma-separated objectives, e.g. \"cost:min,success_probability:max,steps:min\" (default)"}
+            "objectives": {"type": "string", "description": "Comma-separated objectives, e.g. \"cost:min,success_probability:max,steps:min\" (default)"},
+            "beam_width": {"type": "integer", "description": "Beam search width; 0 (default) is the unlimited A* frontier"},
+            "max_expansions": {"type": "integer", "minimum": 1, "description": "Deterministic expansion budget (Syntheseus/AiZynthFinder iteration limit); reproducible across machines, unlike a timeout"},
+            "max_tree_size": {"type": "integer", "minimum": 1, "description": "Stop once this many search nodes exist (SynPlanner max_tree_size); a deterministic memory bound"},
+            "max_branching": {"type": "integer", "minimum": 1, "description": "Keep at most this many distinct precursor sets per expanded molecule, cheapest first (ASKCOS max_branching / AiZynthFinder cutoff_number)"},
+            "exclude_target_from_stock": {"type": "boolean", "description": "Never treat the target itself as stock, so an in-stock target still gets synthesis routes"},
+            "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Optional cooperative wall-clock budget in seconds; routes found before the deadline are returned"}
         },
         "required": ["smiles"]
     })
@@ -1214,7 +1384,13 @@ fn legacy_schema_plan_with_constraints() -> Value {
             "min_success_probability": {"type": "number", "description": "Minimum route success probability [0,1]"},
             "require_reaction_families": {"type": "string", "description": "Comma-separated reaction families; at least one must occur in each returned route"},
             "avoid_reaction_families": {"type": "string", "description": "Comma-separated reaction families; routes containing any are excluded"},
-            "prefer_reaction_families": {"type": "string", "description": "Comma-separated reaction families to rank first (e.g. \"amide_coupling,suzuki_retro\")"}
+            "prefer_reaction_families": {"type": "string", "description": "Comma-separated reaction families to rank first (e.g. \"amide_coupling,suzuki_retro\")"},
+            "beam_width": {"type": "integer", "description": "Beam search width; 0 (default) is the unlimited A* frontier"},
+            "max_expansions": {"type": "integer", "minimum": 1, "description": "Deterministic expansion budget (Syntheseus/AiZynthFinder iteration limit); reproducible across machines, unlike a timeout"},
+            "max_tree_size": {"type": "integer", "minimum": 1, "description": "Stop once this many search nodes exist (SynPlanner max_tree_size); a deterministic memory bound"},
+            "max_branching": {"type": "integer", "minimum": 1, "description": "Keep at most this many distinct precursor sets per expanded molecule, cheapest first (ASKCOS max_branching / AiZynthFinder cutoff_number)"},
+            "exclude_target_from_stock": {"type": "boolean", "description": "Never treat the target itself as stock, so an in-stock target still gets synthesis routes"},
+            "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Optional cooperative wall-clock budget in seconds; routes found before the deadline are returned"}
         },
         "required": ["smiles"]
     })
@@ -1280,7 +1456,12 @@ fn modern_schema_find_routes() -> Value {
             "coverage_templates": {"type": "string", "description": "Stage-2 template file; required when search_mode is coverage. Invalid or empty files fail loudly."},
             "coverage_timeout_secs": {"type": "integer", "minimum": 1, "description": "Optional cooperative Stage-2 timeout in seconds."},
             "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Optional cooperative timeout for standard search, in seconds."},
-            "candidate_trace_limit": {"type": "integer", "minimum": 0, "maximum": search::MAX_CANDIDATE_TRACE, "description": "Optional maximum number of candidate-level crowd-out trace records; adds a diagnostic section to the response."}
+            "candidate_trace_limit": {"type": "integer", "minimum": 0, "maximum": search::MAX_CANDIDATE_TRACE, "description": "Optional maximum number of candidate-level crowd-out trace records; adds a diagnostic section to the response."},
+            "beam_width": {"type": "integer", "description": "Beam search width; 0 (default) is the unlimited A* frontier"},
+            "max_expansions": {"type": "integer", "minimum": 1, "description": "Deterministic expansion budget (Syntheseus/AiZynthFinder iteration limit); reproducible across machines, unlike a timeout"},
+            "max_tree_size": {"type": "integer", "minimum": 1, "description": "Stop once this many search nodes exist (SynPlanner max_tree_size); a deterministic memory bound"},
+            "max_branching": {"type": "integer", "minimum": 1, "description": "Keep at most this many distinct precursor sets per expanded molecule, cheapest first (ASKCOS max_branching / AiZynthFinder cutoff_number)"},
+            "exclude_target_from_stock": {"type": "boolean", "description": "Never treat the target itself as stock, so an in-stock target still gets synthesis routes"}
         },
         "required": ["smiles"],
         "additionalProperties": false
@@ -1349,7 +1530,13 @@ fn modern_schema_find_pareto_routes() -> Value {
             "smiles": smiles_prop(),
             "depth": depth_prop(5),
             "max_routes": max_routes_prop(10, "Routes to search before computing Pareto front (default: 10)"),
-            "objectives": {"type": "string", "description": "Comma-separated objectives, e.g. \"cost:min,success_probability:max,steps:min\" (default)"}
+            "objectives": {"type": "string", "description": "Comma-separated objectives, e.g. \"cost:min,success_probability:max,steps:min\" (default)"},
+            "beam_width": {"type": "integer", "description": "Beam search width; 0 (default) is the unlimited A* frontier"},
+            "max_expansions": {"type": "integer", "minimum": 1, "description": "Deterministic expansion budget (Syntheseus/AiZynthFinder iteration limit); reproducible across machines, unlike a timeout"},
+            "max_tree_size": {"type": "integer", "minimum": 1, "description": "Stop once this many search nodes exist (SynPlanner max_tree_size); a deterministic memory bound"},
+            "max_branching": {"type": "integer", "minimum": 1, "description": "Keep at most this many distinct precursor sets per expanded molecule, cheapest first (ASKCOS max_branching / AiZynthFinder cutoff_number)"},
+            "exclude_target_from_stock": {"type": "boolean", "description": "Never treat the target itself as stock, so an in-stock target still gets synthesis routes"},
+            "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Optional cooperative wall-clock budget in seconds; routes found before the deadline are returned"}
         },
         "required": ["smiles"],
         "additionalProperties": false
@@ -1374,7 +1561,13 @@ fn modern_schema_plan_with_constraints() -> Value {
             "min_success_probability": {"type": "number", "minimum": 0, "maximum": 1, "description": "Minimum route success probability [0,1]"},
             "require_reaction_families": {"type": "string", "description": "Comma-separated reaction families; at least one must occur in each returned route"},
             "avoid_reaction_families": {"type": "string", "description": "Comma-separated reaction families; routes containing any are excluded"},
-            "prefer_reaction_families": {"type": "string", "description": "Comma-separated reaction families to rank first (e.g. \"amide_coupling,suzuki_retro\")"}
+            "prefer_reaction_families": {"type": "string", "description": "Comma-separated reaction families to rank first (e.g. \"amide_coupling,suzuki_retro\")"},
+            "beam_width": {"type": "integer", "description": "Beam search width; 0 (default) is the unlimited A* frontier"},
+            "max_expansions": {"type": "integer", "minimum": 1, "description": "Deterministic expansion budget (Syntheseus/AiZynthFinder iteration limit); reproducible across machines, unlike a timeout"},
+            "max_tree_size": {"type": "integer", "minimum": 1, "description": "Stop once this many search nodes exist (SynPlanner max_tree_size); a deterministic memory bound"},
+            "max_branching": {"type": "integer", "minimum": 1, "description": "Keep at most this many distinct precursor sets per expanded molecule, cheapest first (ASKCOS max_branching / AiZynthFinder cutoff_number)"},
+            "exclude_target_from_stock": {"type": "boolean", "description": "Never treat the target itself as stock, so an in-stock target still gets synthesis routes"},
+            "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Optional cooperative wall-clock budget in seconds; routes found before the deadline are returned"}
         },
         "required": ["smiles"],
         "additionalProperties": false
@@ -1547,6 +1740,133 @@ mod tests {
                 assert!(schema["properties"][field].is_object(), "missing {field}");
             }
         }
+    }
+
+    #[test]
+    fn planning_schemas_advertise_every_search_budget() {
+        // Issue #296 item 2: an agent can only bound a search by what
+        // `tools/list` advertises, in both protocol eras.
+        const BUDGETS: [&str; 6] = [
+            "beam_width",
+            "max_expansions",
+            "max_tree_size",
+            "max_branching",
+            "exclude_target_from_stock",
+            "timeout_secs",
+        ];
+        for schema in [
+            legacy_schema_find_routes(),
+            modern_schema_find_routes(),
+            legacy_schema_find_pareto_routes(),
+            modern_schema_find_pareto_routes(),
+            legacy_schema_plan_with_constraints(),
+            modern_schema_plan_with_constraints(),
+        ] {
+            for budget in BUDGETS {
+                assert!(
+                    schema["properties"][budget].is_object(),
+                    "missing {budget} in {schema}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn budget_args_reject_zero_and_out_of_range_values() {
+        for (name, value) in [
+            ("max_expansions", json!(0)),
+            ("max_tree_size", json!(0)),
+            ("max_branching", json!(0)),
+        ] {
+            let error = SearchBudget::from_args(&json!({name.to_string(): value}))
+                .expect_err("zero must be refused, not read as 'stop immediately'");
+            assert!(error.contains(name), "{error}");
+        }
+        let error = SearchBudget::from_args(&json!({"timeout_secs": 3_601}))
+            .expect_err("over the advertised maximum");
+        assert!(error.starts_with("resource_exhausted"), "{error}");
+        assert_eq!(
+            SearchBudget::from_args(&json!({})).unwrap(),
+            SearchBudget::default(),
+            "absent budgets must stay unlimited"
+        );
+    }
+
+    #[test]
+    fn deterministic_budget_truncates_the_search_and_says_so() {
+        let outcome = handle_find_routes(
+            "CC(=O)Oc1ccccc1C(=O)O",
+            &json!({"depth": 4, "max_routes": 50, "max_expansions": 1}),
+        );
+        assert!(!outcome.is_error, "{}", outcome.text);
+        assert!(
+            outcome
+                .text
+                .contains("Search stopped by budget: max_expansions"),
+            "{}",
+            outcome.text
+        );
+    }
+
+    #[test]
+    fn deterministic_budget_reaches_plan_and_pareto_tools_too() {
+        for outcome in [
+            handle_plan_with_constraints(
+                "CC(=O)Oc1ccccc1C(=O)O",
+                &json!({"depth": 4, "max_routes": 50, "max_tree_size": 2}),
+            ),
+            handle_find_pareto_routes(
+                "CC(=O)Oc1ccccc1C(=O)O",
+                &json!({"depth": 4, "max_routes": 50, "max_tree_size": 2}),
+            ),
+        ] {
+            assert!(!outcome.is_error, "{}", outcome.text);
+            assert!(
+                outcome
+                    .text
+                    .contains("Search stopped by budget: max_tree_size"),
+                "{}",
+                outcome.text
+            );
+        }
+    }
+
+    #[test]
+    fn unbudgeted_search_reports_no_budget_stop() {
+        let outcome = handle_find_routes("CC(=O)Oc1ccccc1C(=O)O", &json!({"depth": 4}));
+        assert!(!outcome.is_error, "{}", outcome.text);
+        assert!(
+            !outcome.text.contains("Search stopped by budget"),
+            "{}",
+            outcome.text
+        );
+    }
+
+    #[test]
+    fn coverage_mode_refuses_standard_only_budgets() {
+        let outcome = handle_find_routes(
+            "CC(=O)Oc1ccccc1C(=O)O",
+            &json!({"search_mode": "coverage", "coverage_templates": "x", "beam_width": 10}),
+        );
+        assert!(outcome.is_error);
+        assert!(
+            outcome.text.contains("require search_mode=standard"),
+            "{}",
+            outcome.text
+        );
+    }
+
+    #[test]
+    fn capabilities_advertise_the_budget_contract() {
+        let capabilities = capability_contract();
+        let budgets = capabilities["search"]["budgets"]
+            .as_array()
+            .expect("budgets must be advertised");
+        assert!(budgets.iter().any(|value| value == "max_expansions"));
+        assert_eq!(
+            capabilities["search"]["in_search_route_constraints"],
+            json!(true)
+        );
     }
 
     #[test]
@@ -1727,12 +2047,32 @@ mod tests {
         assert!(!allowed.is_error, "{}", allowed.text);
         assert!(allowed.text.contains("Routes after constraints: 1"));
 
+        // Issue #296: banning the one building block of the route the
+        // unconstrained search returns first no longer empties the result.
+        // The constraint is enforced inside the search, so the rejected
+        // route does not consume the single `max_routes` slot and an
+        // eligible alternative is returned instead. Only when no eligible
+        // route exists at all is "No routes found" the honest answer, and it
+        // then says how many complete routes the constraints rejected.
         let blocked = handle_plan_with_constraints(
             TARGET,
             &json!({"depth": 2, "max_routes": 1, "avoid_building_blocks": building_block}),
         );
         assert!(!blocked.is_error);
-        assert!(blocked.text.contains("No routes found"));
+        if blocked.text.contains("No routes found") {
+            assert!(
+                blocked.text.contains("rejected by the constraints"),
+                "{}",
+                blocked.text
+            );
+        } else {
+            assert!(blocked.text.contains("Routes after constraints: 1"));
+            assert!(
+                !blocked.text.contains(building_block.as_str()),
+                "{}",
+                blocked.text
+            );
+        }
 
         let missing_family = handle_plan_with_constraints(
             TARGET,

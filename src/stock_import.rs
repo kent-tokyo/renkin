@@ -33,11 +33,22 @@ use crate::chem_env::{STANDARDIZE_OPTS, canonical_stock_identity_from_smiles};
 /// must not silently treat as the same schema (same discipline as
 /// `pool_export::MANIFEST_SCHEMA_VERSION`).
 pub const STOCK_MANIFEST_SCHEMA_VERSION: u32 = 1;
-pub const MAX_STOCK_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+/// Byte bound for an import run. Shares
+/// [`crate::io_limits::MAX_STOCK_FILE_BYTES`] with `ChemEnv::load` so the
+/// importer and the search-time loader accept exactly the same catalogs: a
+/// stock you can plan with must also be one you can import and compile
+/// (Issue #86). The importer is single-pass and streaming, so this bounds the
+/// input, not a buffer.
+pub const MAX_STOCK_INPUT_BYTES: u64 = crate::io_limits::MAX_STOCK_FILE_BYTES;
 pub const MAX_STOCK_LINE_BYTES: usize = 64 * 1024;
-// Covers the measured 1,000,362-entry `union(default, 1M tier)` stock while
-// retaining a hard row bound in addition to the 64 MiB byte bound.
-pub const MAX_STOCK_DATA_ROWS: u64 = 1_100_000;
+/// Row bound kept alongside the byte bound. Sized to clear AiZynthFinder's
+/// default public ZINC stock (17,422,831 compounds -- the catalog Issue #86
+/// tracks matching) with headroom, rather than the 1.1M it was set to for the
+/// `union(default, 1M tier)` stock. Peak memory is set by the number of
+/// *unique* identities retained, so moving this bound further should come
+/// with a fresh measurement, not just a bigger number -- see
+/// `data/compiled_stock/findings.md` and `docs/design/stock-import-v0.md`.
+pub const MAX_STOCK_DATA_ROWS: u64 = 20_000_000;
 
 /// Caller-supplied provenance for one import run. Never guessed: a
 /// missing `source_revision`/`license` is recorded as `None`, not

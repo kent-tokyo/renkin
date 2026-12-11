@@ -18,6 +18,11 @@ except ImportError:  # direct script execution
     from four_tool_resources import apply_resource_limits, enforcement_label, resource_environment
 
 
+# What this arm's planning_elapsed_ms brackets. Declared on every row so
+# four_tool_report.py can refuse to compare arms that bracket differently.
+TIMING_BRACKET = "planner_call_only"
+
+
 def load_stock(path: str) -> list[str]:
     return [
         line.split()[0]
@@ -42,7 +47,7 @@ def run(args: argparse.Namespace) -> FourToolRecord:
     from syntheseus.search.mol_inventory import SmilesListInventory
     from syntheseus.search.node_evaluation.common import ConstantNodeEvaluator, ReactionModelLogProbCost
 
-    started = time.perf_counter()
+    setup_started = time.perf_counter()
     model = LocalRetroModel(model_dir=args.model_dir, device="cpu")
     inventory = SmilesListInventory(load_stock(args.stock))
     search = RetroStarSearch(
@@ -54,16 +59,22 @@ def run(args: argparse.Namespace) -> FourToolRecord:
         value_function=ConstantNodeEvaluator(constant=0.0),
         and_node_cost_fn=ReactionModelLogProbCost(),
     )
+    # Model load, stock load and search construction are cold start, not
+    # planning. They used to sit inside the same timer, which made this arm's
+    # planning_elapsed_ms incomparable with the other arms'.
+    planning_started = time.perf_counter()
+    cold_start_ms = (planning_started - setup_started) * 1000
     graph, _ = search.run_from_mol(Molecule(args.target_smiles))
     routes = list(iter_routes_cost_order(graph, max_routes=1))
-    elapsed_ms = (time.perf_counter() - started) * 1000
+    elapsed_ms = (time.perf_counter() - planning_started) * 1000
     if not routes:
         return FourToolRecord(
             target_id=args.target_id, target_smiles=args.target_smiles,
             sample_rank=args.sample_rank, tool="syntheseus", arm_id=args.arm_id,
             run_status="completed", route_found=False, tool_reported_route_count=0,
-            planning_elapsed_ms=elapsed_ms,
+            planning_elapsed_ms=elapsed_ms, cold_start_elapsed_ms=cold_start_ms,
             tool_specific={"syntheseus": {"export_schema": "syntheseus-route-v1", "audit_rank": 1,
+                                           "timing_bracket": TIMING_BRACKET,
                                            "resource_enforcement": enforcement_label()}},
         )
     route_graph = graph.to_synthesis_graph(routes[0])
@@ -83,11 +94,13 @@ def run(args: argparse.Namespace) -> FourToolRecord:
         run_status="completed", route_found=True, tool_reported_route_count=1,
         common_route_parseable=True, strict_route_to_shared_stock=status == "pass",
         common_audit_status=status, planning_elapsed_ms=elapsed_ms,
+        cold_start_elapsed_ms=cold_start_ms,
         raw_output_sha256=hashlib.sha256(artifact.read_bytes()).hexdigest(),
         route_artifact_sha256=hashlib.sha256(
             json.dumps(route, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest(),
         tool_specific={"syntheseus": {"export_schema": "syntheseus-route-v1", "audit_rank": 1,
+                                       "timing_bracket": TIMING_BRACKET,
                                        "resource_enforcement": enforcement_label()}},
     )
 

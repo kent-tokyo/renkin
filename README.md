@@ -16,7 +16,7 @@ RENKIN has two complementary jobs:
 - **Plan:** search retrosynthetic routes from target SMILES to declared building blocks.
 - **Audit:** apply the same deterministic structural, stock, forward-replay, and provenance checks to routes from RENKIN, AiZynthFinder, Syntheseus, or SynPlanner.
 
-Current release: **v1.0.15**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
+Current release: **v1.0.16**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
 The default planner has 24 hand-crafted rules. Repository-backed runs use the
 402-compound stock file; WASM and installations without that file use a
 compiled-in 152-compound fallback. Supply stock explicitly when it matters.
@@ -74,10 +74,11 @@ The registered Phase 55 shared-stock TEST found strict routes for RENKIN on 481/
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
-cargo llvm-cov --workspace --lib --bins --tests --fail-under-lines 90
+cargo llvm-cov --workspace --lib --bins --tests --fail-under-lines 89
 ```
 
-The coverage badge and 90% gate measure default-feature native Rust workspace
+The coverage badge and the 89% CI gate (`COVERAGE_MIN_PERCENT` in
+`.github/workflows/coverage.yml`) measure default-feature native Rust workspace
 tests, including CLI binaries. Python and WASM are tested separately and are not
 part of this percentage.
 

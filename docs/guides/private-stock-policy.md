@@ -77,7 +77,7 @@ price map, it uses RENKIN's existing SA-score-based route-cost estimate. The
 boundary is inclusive; missing price entries continue to use the documented
 fallback and are not treated as free.
 
-`require_reaction_families` is a hard route filter: every returned route must
+`require_reaction_families` is a hard route constraint: every returned route must
 contain at least one step whose recorded reaction family matches one of the
 listed names. `prefer_reaction_families` remains an ordering preference and
 does not remove routes. `avoid_reaction_families` is also a hard filter and
@@ -89,5 +89,11 @@ to be excluded. This keeps private inventory and prohibited-material decisions
 local without changing the shared stock file.
 
 `require_building_blocks` is the complementary house-stock filter: a route must
-contain at least one matching canonical leaf. Both filters are evaluated after
-search and do not alter legacy unconstrained search behavior.
+contain at least one matching canonical leaf.
+
+Every clause above except `prefer_reaction_families` is enforced inside the
+search, at the moment a route has no unsolved molecule left. A rejected route
+does not use up one of the `--max-routes` slots, so the search keeps going until
+it has enough eligible routes or a budget stops it. `--search-stats` adds
+`search_stats.route_constraints`, which counts rejected routes per clause. A
+run without `--constraints` behaves exactly as before.

@@ -325,12 +325,10 @@ fn report_hash_atom_unsupported(rules: &[chem_env::RetroRule]) {
 /// Issue #72: extracted templates carry no ring-membership information, so
 /// applying them without the ring-context guard can silently accept a
 /// ring-breaking disconnection whose precursors drop part of the target.
-/// The guard (`--ring-context-policy`) is opt-in and stays `disabled` by
-/// default, because enabling it requires a `--ring-context-sidecar`
-/// validated against the exact loaded template file — a default flip would
-/// break every `--templates` invocation that has no sidecar. Until that
-/// policy question is settled, a run that loads extracted templates with no
-/// policy at least says so, instead of being silently unguarded.
+/// The shipped corpus now gets `conservative` by default from the built-in
+/// sidecar, but a template file that sidecar was not generated from has no
+/// metadata to validate against, so it stays unguarded — and says so here
+/// instead of being silently unguarded.
 ///
 /// Diagnostic only: prints to stderr and changes no search behavior.
 fn report_unguarded_extracted_templates(rules: &[chem_env::RetroRule], policy_absent: bool) {
@@ -347,7 +345,9 @@ fn report_unguarded_extracted_templates(rules: &[chem_env::RetroRule], policy_ab
     eprintln!(
         "  warning: {extracted} extracted templates will be applied with the ring-context \
          guard disabled (Issue #72): ring-breaking disconnections are not detected. \
-         Pass --ring-context-policy conservative --ring-context-sidecar <path> to enable it."
+         No built-in sidecar covers this template file; generate one with \
+         scripts/generate_ring_context_metadata.py and pass \
+         --ring-context-policy conservative --ring-context-sidecar <path>."
     );
 }
 
@@ -401,6 +401,7 @@ fn run_search_cli(args: &[String]) -> Result<()> {
     let mut top_templates: Option<usize> = None;
     let mut max_routes: usize = 5;
     let mut beam_width: usize = 0;
+    let mut search_strategy_arg: Option<String> = None;
     let mut format: String = "json".to_string();
     let mut avoid_elements: String = String::new();
     let mut require_elements: String = String::new();
@@ -533,6 +534,10 @@ fn run_search_cli(args: &[String]) -> Result<()> {
                         "--beam-width value must be a non-negative integer, got {value:?}"
                     )
                 })?;
+            }
+            "--search-strategy" => {
+                search_strategy_arg =
+                    Some(required_flag_value(args, &mut i, "--search-strategy")?.to_owned());
             }
             "--format" | "-f" => {
                 format = required_flag_value(args, &mut i, "--format")?.to_owned();
@@ -874,7 +879,15 @@ fn run_search_cli(args: &[String]) -> Result<()> {
              --target / -t      Target molecule SMILES\n  \
              --depth  / -d      Max retrosynthesis depth (default: 5)\n  \
              --max-routes / -n  Max routes to return (default: 5)\n  \
-             --beam-width / -w  Beam search width, 0 = unlimited A* (default: 0)\n  \
+             --beam-width / -w  Beam search width, 0 = unlimited A* (default: 0). \
+             Prefer a bounded beam (100 is a good start) or --search-profile balanced: \
+             measured on 100 USPTO targets, the unlimited default did 64x the frontier \
+             expansions and took 11x the wall time to return the same routes for the \
+             same targets\n  \
+             --search-strategy <a_star|beam>  Assert which frontier discipline this run \
+             uses; must agree with --beam-width (0 = a_star, >0 = beam). The same name \
+             search_stats.strategy reports; a-star is accepted as an alias. Reporting and \
+             validation only -- it never changes which strategy runs\n  \
              --building-blocks  Path to .smi file of commercial starting materials\n  \
              --templates        Path to extracted SMIRKS templates file (tab-separated)\n  \
              --template-metadata <path>  JSON sidecar of curated evidence keyed by template_id\n  \
@@ -931,10 +944,12 @@ fn run_search_cli(args: &[String]) -> Result<()> {
              --bond-index           Bond-center template index: ~24%% faster, no accuracy loss\n  \
              --speed-profile        Explicit speed arm; currently enables --bond-index\n  \
              --bb-prices <path>     CSV (SMILES,price_per_gram) for route cost scoring\n  \
-             --ring-context-policy <policy>  disabled (default) | audit-only | conservative | \
-             ring-only | element-only\n  \
-             --ring-context-sidecar <path>   Ring-context metadata JSON, required unless policy \
-             is disabled\n  \
+             --ring-context-policy <policy>  disabled | audit-only | conservative | \
+             ring-only | element-only. Default: conservative when --templates is the shipped \
+             corpus (built-in sidecar), otherwise disabled with a stderr warning\n  \
+             --ring-context-sidecar <path>   Ring-context metadata JSON for the exact --templates \
+             file; optional for the shipped corpus, required otherwise unless policy is \
+             disabled\n  \
              --spectator-bond-policy <policy>  off (default) | diagnostics-only | gated -- \
              detects a real target bond a retro-rule's own SMIRKS never declares broken but \
              chematic silently drops from precursors (docs/design/spectator-bond-fail-closed-\
@@ -1361,7 +1376,6 @@ fn run_search_cli(args: &[String]) -> Result<()> {
         }
         eprintln!("Loaded {} templates from {path}", extra.len());
         report_hash_atom_unsupported(&extra);
-        report_unguarded_extracted_templates(&extra, ring_context_policy_arg.is_none());
         rules.extend(extra);
     }
 
@@ -1557,13 +1571,54 @@ fn run_search_cli(args: &[String]) -> Result<()> {
             std::process::exit(1);
         }
     };
+    // Issue #72: with no `--ring-context-policy`, extracted templates used
+    // to be applied with no ring-topology guard at all. They now default to
+    // `conservative` whenever the loaded `--templates` content is the
+    // corpus the built-in sidecar was generated from; a user's own template
+    // file has no shipped metadata, so it stays unguarded and says so.
+    // `--ring-context-policy disabled` remains the explicit opt-out, which
+    // reproduction runs of the `Disabled` ablation arm must pass.
+    //
+    // Coverage tiers are deliberately excluded: `coverage_mode` rejects an
+    // active policy outright (Stage 2 would need its own sidecar against
+    // the coverage template set), and the early flag check above keys off
+    // the flag, so defaulting it on here would turn a working coverage run
+    // into a hard error.
+    let coverage_tier_in_play =
+        coverage_templates_path.is_some() || !recovery_coverage_tier_paths.is_empty();
     let ring_context_config = match ring_context_safety_policy {
-        None => ring_context::RingContextConfig::Disabled,
+        None if ring_context_policy_arg.is_some() || coverage_tier_in_play => {
+            ring_context::RingContextConfig::Disabled
+        }
+        None => match templates_path.as_deref() {
+            None => ring_context::RingContextConfig::Disabled,
+            Some(templates_path) => {
+                let templates_content = read_bounded_text_file(templates_path, "--templates")
+                    .unwrap_or_else(|e| {
+                        eprintln!("error: could not read --templates file {templates_path}: {e}");
+                        std::process::exit(1);
+                    });
+                match ring_context::RingContextGuard::load_builtin(&templates_content) {
+                    Ok(Some(guard)) => {
+                        eprintln!(
+                            "  ring-context guard: conservative (default), from the built-in \
+                             sidecar for this template corpus -- pass \
+                             --ring-context-policy disabled to turn it off"
+                        );
+                        ring_context::RingContextConfig::Guarded {
+                            guard: std::sync::Arc::new(guard),
+                            policy: ring_context::ExtractedTemplateSafetyPolicy::CONSERVATIVE,
+                        }
+                    }
+                    Ok(None) => ring_context::RingContextConfig::Disabled,
+                    Err(e) => {
+                        eprintln!("error: failed to load the built-in ring-context sidecar: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        },
         Some(policy) => {
-            let Some(sidecar_path) = ring_context_sidecar_path.as_deref() else {
-                eprintln!("error: --ring-context-policy requires --ring-context-sidecar <path>");
-                std::process::exit(1);
-            };
             let Some(templates_path) = templates_path.as_deref() else {
                 eprintln!(
                     "error: --ring-context-policy requires --templates <path> (the sidecar is validated against the loaded template file's exact content)"
@@ -1575,7 +1630,28 @@ fn run_search_cli(args: &[String]) -> Result<()> {
                     eprintln!("error: could not read --templates file {templates_path}: {e}");
                     std::process::exit(1);
                 });
-            match ring_context::RingContextGuard::load(sidecar_path, &templates_content) {
+            // An explicit policy with no `--ring-context-sidecar` is served
+            // by the built-in one when it matches, so asking for a stricter
+            // policy than the default no longer requires a file path. A
+            // non-shipped template file still does: there is no metadata to
+            // fall back to, and failing closed is the whole contract here.
+            let loaded = match ring_context_sidecar_path.as_deref() {
+                Some(sidecar_path) => {
+                    ring_context::RingContextGuard::load(sidecar_path, &templates_content)
+                }
+                None => match ring_context::RingContextGuard::load_builtin(&templates_content) {
+                    Ok(Some(guard)) => Ok(guard),
+                    Ok(None) => {
+                        eprintln!(
+                            "error: --ring-context-policy requires --ring-context-sidecar <path> \
+                             for a template file the built-in sidecar was not generated from"
+                        );
+                        std::process::exit(1);
+                    }
+                    Err(e) => Err(e),
+                },
+            };
+            match loaded {
                 Ok(g) => ring_context::RingContextConfig::Guarded {
                     guard: std::sync::Arc::new(g),
                     policy,
@@ -1587,6 +1663,15 @@ fn run_search_cli(args: &[String]) -> Result<()> {
             }
         }
     };
+
+    // Reported here rather than at template-load time so it reflects the
+    // guard that was actually resolved, including the built-in default.
+    if matches!(
+        ring_context_config,
+        ring_context::RingContextConfig::Disabled
+    ) {
+        report_unguarded_extracted_templates(&rules, ring_context_policy_arg.is_none());
+    }
 
     let spectator_bond_policy = match spectator_bond_policy_arg.as_deref() {
         None | Some("off") => renkin::spectator_bond::SpectatorBondPolicy::Off,
@@ -1660,6 +1745,32 @@ fn run_search_cli(args: &[String]) -> Result<()> {
             "--element-accounting-policy retry-on-integrity-failure cannot be combined with \
              --beam-diversity-policy retry-on-beam-exhaustion; select one auditable retry arm"
         );
+    }
+    // Issue #296 item 4, step 2: an explicit name for the frontier discipline
+    // the search already selects from `--beam-width`. It never changes which
+    // strategy runs -- it states the caller's expectation and fails loudly
+    // when the two disagree, so a script that means to run a beam cannot
+    // silently run unlimited A* because a `--beam-width` was dropped.
+    // The canonical name is `a_star`, the spelling `search_stats.strategy`,
+    // `renkin capabilities` and the MCP contract report, so a value read
+    // from any output can be passed straight back. `a-star` is still
+    // accepted as an alias.
+    match search_strategy_arg.as_deref() {
+        None => {}
+        Some("a_star" | "a-star") if beam_width != 0 => {
+            bail!(
+                "--search-strategy a_star requires --beam-width 0 (got {beam_width}); \
+                 a positive width is the beam strategy"
+            );
+        }
+        Some("beam") if beam_width == 0 => {
+            bail!(
+                "--search-strategy beam requires --beam-width > 0; 0 is the unlimited \
+                 A* frontier"
+            );
+        }
+        Some("a_star" | "a-star" | "beam") => {}
+        Some(other) => bail!("--search-strategy must be a_star or beam, got {other:?}"),
     }
     if beam_diversity_retry && (beam_width == 0 || beam_diversity_slots == 0) {
         bail!(
@@ -1831,6 +1942,12 @@ fn run_search_cli(args: &[String]) -> Result<()> {
         max_branching,
         max_tree_size,
         priority_templates: priority_templates.clone().map(std::sync::Arc::new),
+        // Issue #296: the route policy goes into the search, so a rejected
+        // complete route is replaced by continued search instead of
+        // shrinking the result set. `apply_constraints` below stays as a
+        // backstop (it removes nothing for standard-mode runs) and still
+        // applies the ordering-only `prefer_reaction_families` clause.
+        route_constraints: constraints.to_route_constraints(),
         ..Default::default()
     };
     // Built after all input loading so the budget covers the search itself,
@@ -2068,6 +2185,7 @@ fn run_search_cli(args: &[String]) -> Result<()> {
             object.insert("nodes_generated".into(), stats.nodes_generated.into());
             object.insert("search_elapsed_ms".into(), search_elapsed_ms.into());
             object.insert("routes_returned".into(), routes.len().into());
+            object.insert("strategy".into(), config.strategy_name().into());
             if let Some(label) = termination_label {
                 object.insert("termination".into(), label.into());
             }
@@ -2963,6 +3081,7 @@ fn run_capabilities(args: &[String]) -> Result<()> {
             "max_beam_width": search::MAX_BEAM_WIDTH,
             "max_candidate_trace": search::MAX_CANDIDATE_TRACE,
             "search_modes": ["standard", "coverage", "recovery"],
+            "search_strategies": ["a_star", "beam"],
             "cooperative_cancel": false,
             "coverage_stage2_timeout": true,
             "standard_time_limit": true,
@@ -3037,51 +3156,33 @@ struct ConstraintSpec {
     objectives: Option<String>,
 }
 
+impl ConstraintSpec {
+    /// The eligibility clauses of this spec, in the library's own
+    /// representation, so the search enforces them during the run instead of
+    /// the CLI filtering the finished result set (issue #296). Element
+    /// clauses are not included here: they are already merged into the
+    /// config's `forbidden_elements`/`required_element_present` masks, which
+    /// the search folds into the same gate.
+    /// `prefer_reaction_families` is ordering-only and stays in
+    /// `apply_constraints`.
+    fn to_route_constraints(&self) -> renkin::constraints::RouteConstraints {
+        renkin::constraints::RouteConstraints {
+            max_steps: self.max_steps,
+            max_route_cost: self.max_route_cost,
+            min_confidence: self.min_confidence,
+            min_success_probability: self.min_success_probability,
+            avoid_building_blocks: self.avoid_building_blocks.clone().unwrap_or_default(),
+            require_building_blocks: self.require_building_blocks.clone().unwrap_or_default(),
+            require_reaction_families: self.require_reaction_families.clone().unwrap_or_default(),
+            avoid_reaction_families: self.avoid_reaction_families.clone().unwrap_or_default(),
+            forbidden_elements: 0,
+            required_elements: 0,
+        }
+    }
+}
+
 fn apply_constraints(routes: &mut Vec<search::Route>, c: &ConstraintSpec) {
-    if let Some(n) = c.max_steps {
-        routes.retain(|r| r.steps.len() <= n);
-    }
-    if let Some(ref blocked) = c.avoid_building_blocks {
-        routes.retain(|r| {
-            !r.building_blocks
-                .iter()
-                .any(|bb| blocked.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(ref required) = c.require_building_blocks {
-        routes.retain(|r| {
-            r.building_blocks
-                .iter()
-                .any(|bb| required.iter().any(|candidate| candidate == bb))
-        });
-    }
-    if let Some(max_cost) = c.max_route_cost {
-        routes.retain(|r| r.route_cost <= max_cost);
-    }
-    if let Some(ref fams) = c.require_reaction_families {
-        routes.retain(|r| {
-            r.steps.iter().any(|s| {
-                s.reaction_family
-                    .as_deref()
-                    .is_some_and(|f| fams.iter().any(|required| required == f))
-            })
-        });
-    }
-    if let Some(ref fams) = c.avoid_reaction_families {
-        routes.retain(|r| {
-            !r.steps.iter().any(|s| {
-                s.reaction_family
-                    .as_deref()
-                    .is_some_and(|f| fams.iter().any(|avoided| avoided == f))
-            })
-        });
-    }
-    if let Some(v) = c.min_confidence {
-        routes.retain(|r| r.confidence >= v);
-    }
-    if let Some(v) = c.min_success_probability {
-        routes.retain(|r| r.success_probability >= v);
-    }
+    c.to_route_constraints().retain(routes);
     if let Some(ref fams) = c.prefer_reaction_families {
         routes.sort_by_key(|r| {
             let has = r.steps.iter().any(|s| {
@@ -4810,43 +4911,11 @@ fn stock_import_cli(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Severity of one `renkin doctor stock` check. `Fail` is the only
-/// severity that turns the CLI's exit code non-zero; `Warn` is reported
-/// but does not fail the run (e.g. an importer-version difference or
-/// missing optional provenance is worth flagging, not blocking).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum DoctorSeverity {
-    Pass,
-    Warn,
-    Fail,
-}
-
-impl DoctorSeverity {
-    fn worse(self, other: Self) -> Self {
-        use DoctorSeverity::*;
-        match (self, other) {
-            (Fail, _) | (_, Fail) => Fail,
-            (Warn, _) | (_, Warn) => Warn,
-            _ => Pass,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            DoctorSeverity::Pass => "PASS",
-            DoctorSeverity::Warn => "WARN",
-            DoctorSeverity::Fail => "FAIL",
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct StockDoctorCheck {
-    name: &'static str,
-    severity: DoctorSeverity,
-    message: String,
-}
+/// `renkin doctor`'s severity and per-check types now live in the library
+/// (`renkin::template_doctor`) so the Python and library surfaces can
+/// validate a rule-set file before planning with it (Issue #296 item 5).
+/// The stock doctor keeps using them under its original local names.
+use renkin::template_doctor::{DoctorCheck as StockDoctorCheck, DoctorSeverity};
 
 #[derive(Debug, Serialize)]
 struct StockDoctorReport {
@@ -5188,175 +5257,14 @@ fn doctor_stock(args: &[String]) -> Result<()> {
     });
 }
 
-#[derive(Debug, Serialize)]
-struct TemplateDoctorReport {
-    templates_path: String,
-    overall: DoctorSeverity,
-    checks: Vec<StockDoctorCheck>,
-}
-
-/// Pure report-building logic for `renkin doctor templates` (issue #100).
-/// Unlike `renkin doctor stock`, there is no separate manifest file to
-/// compare against -- extracted templates are generated by
-/// `scripts/extract_templates.py`, a Python tool this crate doesn't
-/// control the output of, and that script already writes its own
-/// provenance (`# Source: {dataset}@{revision}`) directly into the file's
-/// header comment rather than a sidecar JSON. So every check here is
-/// computed fresh from the template file itself: its own SHA-256 (for a
-/// caller to record externally), whether its header records a
-/// revision-pinned source, and the load/classification counts
-/// `examples/hashatom_corpus_stats.rs` already computes per-file --
-/// reusing that exact logic (`load_rules_from_file`/
-/// `concrete_application_status`) rather than a second implementation, so
-/// the two can never silently disagree.
-fn build_template_doctor_report(args: &[String]) -> Result<TemplateDoctorReport> {
+/// Flag parsing for `renkin doctor templates`; every check lives in
+/// `renkin::template_doctor` so other surfaces can run the same report.
+fn build_template_doctor_report(
+    args: &[String],
+) -> Result<renkin::template_doctor::TemplateDoctorReport> {
     let templates_path = flag_value(args, "--templates")
         .context("renkin doctor templates: --templates <path> is required")?;
-
-    let content = read_bounded_text_file(templates_path, "--templates").with_context(|| {
-        format!("renkin doctor templates: failed to read --templates {templates_path:?}")
-    })?;
-
-    let mut checks = Vec::new();
-
-    let sha256 = format!(
-        "sha256:{}",
-        renkin::sha256_hex(Sha256::digest(content.as_bytes()))
-    );
-    checks.push(StockDoctorCheck {
-        name: "sha256",
-        severity: DoctorSeverity::Pass,
-        message: format!("{templates_path} content hash is {sha256}"),
-    });
-
-    let source_line = content
-        .lines()
-        .find(|l| l.trim_start().starts_with("# Source:"));
-    checks.push(match source_line {
-        Some(line) if line.contains('@') => StockDoctorCheck {
-            name: "source_header",
-            severity: DoctorSeverity::Pass,
-            message: format!("revision-pinned source header found: {}", line.trim()),
-        },
-        Some(line) => StockDoctorCheck {
-            name: "source_header",
-            severity: DoctorSeverity::Warn,
-            message: format!(
-                "source header present but not revision-pinned (no '@revision'): {}",
-                line.trim()
-            ),
-        },
-        None => StockDoctorCheck {
-            name: "source_header",
-            severity: DoctorSeverity::Warn,
-            message: "no '# Source:' header line found -- generation provenance is unrecorded"
-                .to_string(),
-        },
-    });
-
-    let raw_template_lines = content
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .count();
-    let rules = chem_env::load_rules_from_file(templates_path);
-    let logical_rules_loaded = rules.len();
-    let load_rejected = raw_template_lines.saturating_sub(logical_rules_loaded);
-
-    checks.push(if raw_template_lines == 0 {
-        StockDoctorCheck {
-            name: "load_success",
-            severity: DoctorSeverity::Fail,
-            message: "0 raw template lines found in file".to_string(),
-        }
-    } else if logical_rules_loaded == 0 {
-        StockDoctorCheck {
-            name: "load_success",
-            severity: DoctorSeverity::Fail,
-            message: format!(
-                "0 of {raw_template_lines} raw template lines loaded as a usable RetroRule"
-            ),
-        }
-    } else if load_rejected > 0 {
-        StockDoctorCheck {
-            name: "load_success",
-            severity: DoctorSeverity::Warn,
-            message: format!(
-                "{logical_rules_loaded}/{raw_template_lines} raw lines loaded \
-                 ({load_rejected} rejected by load_rules_from_file, reasons not further \
-                 classified here -- unrelated to hash-atom support, see Issue #88)"
-            ),
-        }
-    } else {
-        StockDoctorCheck {
-            name: "load_success",
-            severity: DoctorSeverity::Pass,
-            message: format!("all {raw_template_lines} raw template lines loaded"),
-        }
-    });
-
-    let mut direct = 0usize;
-    let mut hash_atom_supported = 0usize;
-    let mut unsupported_by_reason: std::collections::BTreeMap<&'static str, usize> =
-        std::collections::BTreeMap::new();
-    for rule in &rules {
-        match chem_env::concrete_application_status(&rule.smirks) {
-            chem_env::ConcreteApplicationStatus::Direct => direct += 1,
-            chem_env::ConcreteApplicationStatus::HashAtomVariants { .. } => {
-                hash_atom_supported += 1
-            }
-            chem_env::ConcreteApplicationStatus::Unsupported { reason } => {
-                let key = match reason {
-                    chem_env::HashAtomUnsupportedReason::UnhandledSyntax => "unhandled_syntax",
-                    chem_env::HashAtomUnsupportedReason::InconsistentElement => {
-                        "inconsistent_element"
-                    }
-                    chem_env::HashAtomUnsupportedReason::VariantLimitExceeded { .. } => {
-                        "variant_limit_exceeded"
-                    }
-                    chem_env::HashAtomUnsupportedReason::NoValidVariant => "no_valid_variant",
-                };
-                *unsupported_by_reason.entry(key).or_insert(0) += 1;
-            }
-        }
-    }
-    let unsupported: usize = unsupported_by_reason.values().sum();
-    let applicable = direct + hash_atom_supported;
-    checks.push(if logical_rules_loaded == 0 {
-        StockDoctorCheck {
-            name: "concrete_application",
-            severity: DoctorSeverity::Warn,
-            message: "no loaded templates to classify".to_string(),
-        }
-    } else if unsupported > 0 {
-        StockDoctorCheck {
-            name: "concrete_application",
-            severity: DoctorSeverity::Warn,
-            message: format!(
-                "{applicable}/{logical_rules_loaded} loaded templates are concretely \
-                 applicable ({unsupported} unsupported: {unsupported_by_reason:?})"
-            ),
-        }
-    } else {
-        StockDoctorCheck {
-            name: "concrete_application",
-            severity: DoctorSeverity::Pass,
-            message: format!(
-                "all {logical_rules_loaded} loaded templates are concretely applicable \
-                 ({direct} direct, {hash_atom_supported} via hash-atom variant expansion)"
-            ),
-        }
-    });
-
-    let overall = checks
-        .iter()
-        .fold(DoctorSeverity::Pass, |acc, c| acc.worse(c.severity));
-
-    Ok(TemplateDoctorReport {
-        templates_path: templates_path.to_string(),
-        overall,
-        checks,
-    })
+    renkin::template_doctor::build_template_doctor_report(templates_path)
 }
 
 /// CLI wrapper around `build_template_doctor_report`, matching
@@ -5993,7 +5901,7 @@ mod stock_import_cli_tests {
     }
 
     fn find_template_check<'a>(
-        report: &'a TemplateDoctorReport,
+        report: &'a renkin::template_doctor::TemplateDoctorReport,
         name: &str,
     ) -> &'a StockDoctorCheck {
         report

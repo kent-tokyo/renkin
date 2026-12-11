@@ -34,6 +34,7 @@ pub mod static_retro_generator;
 pub mod static_value_model;
 pub mod stock_import;
 pub mod synthesizability;
+pub mod template_doctor;
 pub mod template_policy;
 pub mod validation;
 pub mod vendor_stock;
@@ -41,6 +42,8 @@ pub mod wasm_limits;
 
 #[cfg(feature = "python")]
 pub mod python;
+#[cfg(feature = "python")]
+pub mod python_retro;
 
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;

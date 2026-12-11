@@ -130,6 +130,10 @@ jobs:
         # to resolve via a repo-relative path. Same discover convention as
         # the reranker-tests job above, scoped to just this file.
         run: python3 -m unittest discover -s scripts/tests -p "test_python_coverage_mode.py" -v
+      - name: Ring-context guard Python tests (from repo checkout, Issue #72)
+        # Needs data/templates_extracted.smi via a repo-relative path, so it
+        # runs from the repo root like the coverage-mode step above.
+        run: python3 -m unittest discover -s scripts/tests -p "test_python_ring_context.py" -v
       - name: Audit-route Python tests (from repo checkout, v0.29.0 PR2)
         # Same reasoning as the coverage-mode step above: needs the repo
         # root as cwd (its own CLI/Python parity check spawns
@@ -145,6 +149,14 @@ jobs:
         # the reranker-tests job's broader `test_*.py` discovery, which
         # has no renkin wheel installed and would silently self-skip.
         run: python3 -m unittest discover -s scripts/tests -p "test_python_audit_report.py" -v
+      - name: Route-file Python tests (from repo checkout)
+        # python/renkin/route_file.py is pure Python, but its
+        # audit_route_file cases call into the installed wheel's audit
+        # pipeline against the real committed aizynthcli fixtures
+        # (including the gzipped batch export), so it belongs in this job
+        # rather than the reranker-tests job's broader `test_*.py`
+        # discovery, where they would silently self-skip.
+        run: python3 -m unittest discover -s scripts/tests -p "test_python_route_file.py" -v
 
   # v0.31.0 Syntheseus 0.8 compatibility spike: runs the exact same
   # test_python_syntheseus_exporter.py against BOTH real, artifact-pinned

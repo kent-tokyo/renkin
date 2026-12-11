@@ -744,3 +744,72 @@ fn independent_retry_orchestrations_cannot_be_combined() {
     ]);
     assert!(stderr.contains("cannot be combined"), "{stderr}");
 }
+
+/// Issue #296 item 4, step 2: the strategy the search ran is reported, and an
+/// explicit `--search-strategy` must agree with `--beam-width` instead of
+/// quietly running the other one.
+#[test]
+fn search_stats_reports_the_strategy_that_ran() {
+    let a_star = run(&[
+        "--target",
+        "CC(=O)Oc1ccccc1C(=O)O",
+        "--depth",
+        "3",
+        "--search-stats",
+    ]);
+    assert_eq!(a_star["search_stats"]["strategy"], "a_star");
+
+    // The reported name round-trips: the string `search_stats.strategy`
+    // prints is accepted by `--search-strategy` as is, and the older
+    // `a-star` spelling still works as an alias.
+    for spelling in ["a_star", "a-star"] {
+        let echoed = run(&[
+            "--target",
+            "CC(=O)Oc1ccccc1C(=O)O",
+            "--depth",
+            "3",
+            "--search-stats",
+            "--search-strategy",
+            spelling,
+        ]);
+        assert_eq!(echoed["search_stats"]["strategy"], "a_star", "{spelling}");
+    }
+
+    let beam = run(&[
+        "--target",
+        "CC(=O)Oc1ccccc1C(=O)O",
+        "--depth",
+        "3",
+        "--beam-width",
+        "10",
+        "--search-stats",
+        "--search-strategy",
+        "beam",
+    ]);
+    assert_eq!(beam["search_stats"]["strategy"], "beam");
+}
+
+#[test]
+fn search_strategy_must_agree_with_beam_width() {
+    let beam_without_width = run_failure(&["--target", "CCO", "--search-strategy", "beam"]);
+    assert!(
+        beam_without_width.contains("requires --beam-width > 0"),
+        "{beam_without_width}"
+    );
+
+    let a_star_with_width = run_failure(&[
+        "--target",
+        "CCO",
+        "--beam-width",
+        "10",
+        "--search-strategy",
+        "a-star",
+    ]);
+    assert!(
+        a_star_with_width.contains("requires --beam-width 0"),
+        "{a_star_with_width}"
+    );
+
+    let unknown = run_failure(&["--target", "CCO", "--search-strategy", "mcts"]);
+    assert!(unknown.contains("must be a_star or beam"), "{unknown}");
+}

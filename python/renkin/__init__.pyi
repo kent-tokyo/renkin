@@ -9,8 +9,14 @@ compiled function here returns a JSON *string*; parse it yourself with
 return-shape documentation this stub deliberately doesn't duplicate.
 ``audit_route_report`` (v0.32.0, pure Python, defined in
 ``audit_report.py``) is the one exception -- it returns the typed
-``AuditRouteReport`` dataclass directly.
+``AuditRouteReport`` dataclass directly, and so does
+``audit_route_file`` (pure Python, defined in ``route_file.py``), which
+reads a route export off disk -- gzip-compressed or not -- before
+calling it.
 """
+
+from collections.abc import Callable
+from typing import Any
 
 from .audit_report import (
     AuditedStep as AuditedStep,
@@ -23,6 +29,11 @@ from .audit_report import (
     ForwardValidationResult as ForwardValidationResult,
     ProducerConsumerMappingReceipt as ProducerConsumerMappingReceipt,
     StockValidationResult as StockValidationResult,
+)
+from .route_file import (
+    MAX_AUDIT_INPUT_BYTES as MAX_AUDIT_INPUT_BYTES,
+    audit_route_file as audit_route_file,
+    read_route_text as read_route_text,
 )
 
 __version__: str
@@ -76,6 +87,13 @@ def find_routes(
     max_tree_size: int | None = None,
     priority_templates: list[str] | None = None,
     search_stats: bool = False,
+    retro_generator: Callable[..., Any] | None = None,
+    retro_generator_slots: int = 0,
+    retro_generator_id: str = "python-callable",
+    retro_generator_version: str = "unversioned",
+    retro_generator_sha256: str | None = None,
+    ring_context_policy: str | None = None,
+    ring_context_sidecar_path: str | None = None,
 ) -> str: ...
 def expand(
     target: str,

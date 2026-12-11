@@ -140,6 +140,35 @@ pub fn render_compiled_stock(entries: &[String], source_sha256: &str) -> Result<
     Ok(output)
 }
 
+/// Sniff whether a file is a compiled stock by reading only its magic, so a
+/// `.smi` stock can be streamed instead of read whole just to classify it
+/// (Issue #86). A file shorter than the magic is simply not a compiled stock;
+/// genuine I/O errors still surface, so a caller does not silently fall
+/// through to the text path on a broken file.
+pub fn file_starts_with_magic(path: &str) -> Result<bool> {
+    use std::io::Read;
+
+    let link_metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect building blocks {path}"))?;
+    if link_metadata.file_type().is_symlink() {
+        bail!("building blocks {path:?} must not be a symlink");
+    }
+    let mut file = std::fs::File::open(path)
+        .with_context(|| format!("failed to read building blocks {path}"))?;
+    let mut head = vec![0u8; COMPILED_STOCK_MAGIC.len()];
+    let mut filled = 0usize;
+    while filled < head.len() {
+        let count = file
+            .read(&mut head[filled..])
+            .with_context(|| format!("failed to read building blocks {path}"))?;
+        if count == 0 {
+            return Ok(false);
+        }
+        filled += count;
+    }
+    Ok(head == COMPILED_STOCK_MAGIC.as_bytes())
+}
+
 /// Validates and decodes an artifact without parsing any molecule. Integrity,
 /// normalization-policy equality, sorted uniqueness, and semantic identity are
 /// all checked before the returned entries can become a `ChemEnv`.
@@ -259,6 +288,43 @@ mod tests {
             decoded.header.content_sha256,
             semantic_content_sha256(entries.iter().map(String::as_str))
         );
+    }
+
+    /// Issue #86: `ChemEnv::load` classifies a stock by sniffing the magic so
+    /// it can stream a `.smi` instead of reading it whole. That sniff must
+    /// agree with `decode_compiled_stock` on what is and is not an artifact.
+    #[test]
+    fn magic_sniff_matches_the_decoder_on_the_same_file() {
+        let directory = std::env::temp_dir().join(format!(
+            "renkin-magic-sniff-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&directory).expect("create fixture dir");
+
+        let (entries, source_sha256) = imported("CCO\nCC(=O)O\n");
+        let artifact = render_compiled_stock(&entries, &source_sha256).unwrap();
+        let compiled = directory.join("stock.bin");
+        std::fs::write(&compiled, &artifact).expect("write compiled fixture");
+        assert!(file_starts_with_magic(compiled.to_str().unwrap()).unwrap());
+
+        let text = directory.join("stock.smi");
+        std::fs::write(&text, "CCO\nCC(=O)O\n").expect("write text fixture");
+        assert!(!file_starts_with_magic(text.to_str().unwrap()).unwrap());
+
+        // Shorter than the magic: not an artifact, and not an error either.
+        let stub = directory.join("stub.smi");
+        std::fs::write(&stub, "CCO\n").expect("write short fixture");
+        assert!(!file_starts_with_magic(stub.to_str().unwrap()).unwrap());
+
+        let empty = directory.join("empty.smi");
+        std::fs::write(&empty, "").expect("write empty fixture");
+        assert!(!file_starts_with_magic(empty.to_str().unwrap()).unwrap());
+
+        let missing = directory.join("absent.smi");
+        assert!(file_starts_with_magic(missing.to_str().unwrap()).is_err());
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

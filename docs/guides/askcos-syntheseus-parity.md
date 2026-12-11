@@ -34,9 +34,10 @@ The `first_route` fields:
 - `elapsed_ms`: in-search wall time to that event. It is recorded on native
   targets only.
 
-The event is recorded during search. Constraint filters applied after the
-search can still drop that route. In coverage and recovery modes, the stats
-cover only the selected stage.
+The event is recorded during search, when the first route passes both the
+integrity check and any `--constraints` clauses. A route that a constraint
+rejects never becomes the first route. In coverage and recovery modes, the
+stats cover only the selected stage.
 
 `--max-expansions` stops the search at the same point on every machine,
 unlike `--time-limit-secs`.
@@ -99,5 +100,9 @@ template-disconnection CDS proxy in
 - ASKCOS termination rules based on chemical properties or popularity. They
   would treat molecules that are not in stock as terminal, which conflicts
   with RENKIN's exact stock-identity policy.
-- Syntheseus search algorithms (MCTS, PDVN) and wrappers for neural
-  single-step models.
+- Syntheseus search algorithms (MCTS, PDVN). RENKIN runs A* or beam search;
+  `--search-strategy` and `search_stats.strategy` name which one ran.
+- Syntheseus's packaged wrappers for specific neural single-step models.
+  A model you already have can be called from Python through
+  `retro_generator`; see
+  [Bring Your Own Rules and Model](custom-rules-and-models.md).

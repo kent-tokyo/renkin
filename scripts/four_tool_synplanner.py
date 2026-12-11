@@ -86,7 +86,7 @@ def record_for_target(
     *, target_id: str, target_smiles: str, sample_rank: int, arm_id: str,
     routes: list[dict[str, Any]], raw_output_sha256: str | None = None,
     audit: dict[str, Any] | None = None, planning_elapsed_ms: float | None = None,
-    resource_enforcement: str | None = None,
+    total_elapsed_ms: float | None = None, resource_enforcement: str | None = None,
 ) -> FourToolRecord:
     """Build a row while keeping native route count separate from audit status."""
     route = routes[0] if routes else None
@@ -98,10 +98,12 @@ def record_for_target(
         common_route_parseable=True if audit is not None else None,
         strict_route_to_shared_stock=(common_status == "pass") if audit else None,
         common_audit_status=common_status,
-        planning_elapsed_ms=planning_elapsed_ms, raw_output_sha256=raw_output_sha256,
+        planning_elapsed_ms=planning_elapsed_ms, total_elapsed_ms=total_elapsed_ms,
+        raw_output_sha256=raw_output_sha256,
         route_artifact_sha256=canonical_sha256(route) if route else None,
         tool_specific={"synplanner": {
             "route_export_schema": "synplan-routes/1", "audit_rank": 1,
+            "timing_bracket": "whole_process_not_planner_only",
             **({"resource_enforcement": resource_enforcement} if resource_enforcement else {}),
         }},
     )
@@ -112,7 +114,7 @@ def main() -> int:
     parser.add_argument("--results", required=True)
     parser.add_argument("--stock", required=True)
     parser.add_argument("--renkin", default="target/release/renkin")
-    parser.add_argument("--arm-id", default="synplanner-1.6.0-shared-stock")
+    parser.add_argument("--arm-id", default="synplanner-1.7.0-shared-stock")
     parser.add_argument("--target-manifest", help="frozen target JSONL manifest")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()

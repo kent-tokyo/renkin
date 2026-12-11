@@ -2,7 +2,7 @@ use std::collections::BinaryHeap;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
-use chematic::chem::{molecular_weight, sa_score, standardize};
+use chematic::chem::{molecular_weight, standardize};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,7 +15,7 @@ use crate::chem_env::{
 };
 use crate::evidence::{EvidenceScope, MetadataSource, StepEvidence, TemplateMetadataEntry};
 use crate::retro_generator::{RetroGenerationContext, RetroGenerator};
-use crate::score::{step_cost_iter, template_bonus};
+use crate::score::{sa_score, step_cost_iter, template_bonus};
 use crate::spectator_bond::SpectatorBondPolicy;
 use crate::synthesizability::{ElementAccountingStatus, compute_element_accounting};
 
@@ -531,6 +531,40 @@ pub struct SearchStats {
     /// `SearchConfig::priority_templates` (once per unique intermediate).
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub priority_candidates_promoted: u64,
+    /// Complete, structurally valid routes the in-search route-constraint
+    /// gate rejected (issue #296). All-zero -- and omitted from JSON --
+    /// without constraints. A nonzero count with an empty route set is how
+    /// a caller tells "no eligible route within this budget" apart from
+    /// "no route exists at all".
+    #[serde(skip_serializing_if = "RouteConstraintDiagnostics::is_empty")]
+    pub route_constraints: RouteConstraintDiagnostics,
+}
+
+/// Counts of complete routes rejected by
+/// [`SearchConfig::route_constraints`], per clause. Pure counts, so this is
+/// deterministic for identical inputs like every other diagnostic here.
+#[derive(Debug, Default, Serialize)]
+pub struct RouteConstraintDiagnostics {
+    /// Total complete routes rejected by the gate.
+    pub rejected: u64,
+    /// Rejections keyed by the clause that was binding
+    /// ([`crate::constraints::RouteConstraintRejection::as_str`]). Sorted,
+    /// so the serialized form is stable.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub by_clause: std::collections::BTreeMap<&'static str, u64>,
+}
+
+impl RouteConstraintDiagnostics {
+    /// `true` when the gate never rejected anything (including when no
+    /// constraints were configured at all).
+    pub fn is_empty(&self) -> bool {
+        self.rejected == 0 && self.by_clause.is_empty()
+    }
+
+    fn record(&mut self, clause: crate::constraints::RouteConstraintRejection) {
+        self.rejected += 1;
+        *self.by_clause.entry(clause.as_str()).or_insert(0) += 1;
+    }
 }
 
 fn is_zero_u64(value: &u64) -> bool {
@@ -1818,7 +1852,7 @@ fn compute_route_cost(
     route: &Route,
     prices: Option<&std::collections::HashMap<String, f64>>,
 ) -> f64 {
-    use chematic::chem::sa_score;
+    use crate::score::sa_score;
 
     let bb_cost: f64 = route
         .building_blocks
@@ -1895,7 +1929,7 @@ fn populate_route_metadata(
 /// Union of elements in terminal precursors. Intermediate products are
 /// excluded because they are consumed by another step and are not purchasable
 /// leaves.
-fn route_leaf_element_mask(route: &Route) -> u64 {
+pub(crate) fn route_leaf_element_mask(route: &Route) -> u64 {
     let targets: std::collections::HashSet<&str> = route
         .steps
         .iter()
@@ -1932,6 +1966,103 @@ fn apply_route_element_constraints(routes: &mut Vec<Route>, config: &SearchConfi
 type BeamEvictionStats = (usize, f64, f64, f64);
 /// `(trace_id, rank, survived)` for one traced node -- see [`beam_prune`].
 type TraceRank = (u64, usize, bool);
+
+/// What the search expands next.
+///
+/// The frontier is the one part of this search that a different algorithm
+/// (Retro\*, MCTS) genuinely replaces: proposal generation, deduplication,
+/// stock semantics, route integrity, the route-constraint gate and every
+/// budget are shared and stay in [`find_routes_with_control_prepared`]. This
+/// trait is that seam and nothing more -- it is deliberately not a plugin
+/// interface for scoring, which already has its own traits
+/// ([`MoleculeValueEstimator`], [`ReactionPrior`],
+/// [`crate::candidate::CandidateReranker`]).
+///
+/// Introduced as a pure refactor (issue #296, item 4, step 1):
+/// [`BestFirstStrategy`] is today's `BinaryHeap` plus `beam_prune`, moved
+/// behind this trait with its behavior unchanged byte-for-byte. A strategy
+/// must be deterministic for identical inputs; one that needs randomness
+/// takes an explicit seed, because this crate asserts byte-identical
+/// diagnostics JSON across repeated runs.
+trait SearchStrategy {
+    /// Add a generated node to the frontier.
+    fn push(&mut self, node: Node);
+
+    /// Take the node to expand next, or `None` when the frontier is empty.
+    fn pop(&mut self) -> Option<Node>;
+
+    /// Called once per expansion, after that node's children were pushed.
+    /// A strategy that bounds its frontier does it here and reports what it
+    /// dropped; one that does not returns [`FrontierPrune::default`].
+    fn after_expansion(&mut self, config: &SearchConfig) -> FrontierPrune;
+}
+
+/// What a strategy's own frontier bookkeeping did during one
+/// [`SearchStrategy::after_expansion`] call. Exactly the values the search
+/// loop folds into `SearchStats`/`CrowdOutDiagnostics`.
+#[derive(Debug, Default)]
+struct FrontierPrune {
+    /// `true` once the frontier has exceeded the configured beam width --
+    /// recorded even when the prune itself keeps every node.
+    limit_hit: bool,
+    eviction: Option<BeamEvictionStats>,
+    trace_ranks: Vec<TraceRank>,
+    diversity: DiversityReservationStats,
+}
+
+/// Today's strategy: a min-heap on `f = g + h` (A\* when `beam_width` is 0),
+/// pruned to the beam width after each expansion.
+struct BestFirstStrategy {
+    heap: BinaryHeap<Node>,
+}
+
+impl BestFirstStrategy {
+    fn new() -> Self {
+        Self {
+            heap: BinaryHeap::new(),
+        }
+    }
+}
+
+impl SearchStrategy for BestFirstStrategy {
+    fn push(&mut self, node: Node) {
+        self.heap.push(node);
+    }
+
+    fn pop(&mut self) -> Option<Node> {
+        self.heap.pop()
+    }
+
+    fn after_expansion(&mut self, config: &SearchConfig) -> FrontierPrune {
+        let limit_hit = config.beam_width > 0 && self.heap.len() > config.beam_width;
+        // Unchanged from the pre-refactor loop, including the two call
+        // shapes: the reservation variant is only reached when direct
+        // generator slots are configured, so a native-only run keeps
+        // calling `beam_prune` exactly as before.
+        let (eviction, trace_ranks, diversity) = if config.retro_generator_slots == 0 {
+            beam_prune(
+                &mut self.heap,
+                config.beam_width,
+                config.beam_diversity_policy,
+                config.beam_diversity_slots,
+            )
+        } else {
+            beam_prune_with_direct_reservation(
+                &mut self.heap,
+                config.beam_width,
+                config.beam_diversity_policy,
+                config.beam_diversity_slots,
+                config.retro_generator_slots,
+            )
+        };
+        FrontierPrune {
+            limit_hit,
+            eviction,
+            trace_ranks,
+            diversity,
+        }
+    }
+}
 
 fn node_score_cmp(a: &Node, b: &Node) -> std::cmp::Ordering {
     a.f().total_cmp(&b.f())
@@ -2820,6 +2951,21 @@ pub struct SearchConfig {
     /// fixpoint (`priority_rule_multiapplication`) is not implemented.
     /// `None` (default) promotes nothing.
     pub priority_templates: Option<std::sync::Arc<std::collections::HashSet<String>>>,
+    /// Route-level eligibility policy, evaluated inside the search at its
+    /// route-acceptance boundary rather than by the caller afterwards
+    /// (issue #296, item 1). A rejected complete route does not consume one
+    /// of the `max_routes` slots: the search keeps exploring until it has
+    /// `max_routes` *eligible* routes or a budget stops it, so a constraint
+    /// no longer silently costs the caller routes the search would have
+    /// found next. [`crate::constraints::RouteConstraints::default()`] (the
+    /// default) accepts every route and reproduces pre-existing behavior
+    /// exactly, byte-for-byte -- the gate is skipped entirely.
+    ///
+    /// `forbidden_elements`/`required_elements` here are merged with this
+    /// config's own `forbidden_elements`/`required_element_present` masks
+    /// (see [`SearchConfig::effective_route_constraints`]), so the element
+    /// policy benefits from in-search evaluation without any caller change.
+    pub route_constraints: crate::constraints::RouteConstraints,
 }
 
 /// Build a [`SearchConfig::banned_molecules`] set from SMILES, applying the
@@ -2878,11 +3024,27 @@ impl Default for SearchConfig {
             max_branching: None,
             max_tree_size: None,
             priority_templates: None,
+            route_constraints: crate::constraints::RouteConstraints::default(),
         }
     }
 }
 
 impl SearchConfig {
+    /// The route policy the search actually enforces: `route_constraints`
+    /// with this config's own element masks folded in. Keeping the merge
+    /// here means the element policy is evaluated at the same acceptance
+    /// boundary as every other clause, and that a caller which only sets
+    /// `forbidden_elements`/`required_element_present` (the CLI's
+    /// `--avoid-elements`/`--require-elements`, the MCP tool's
+    /// `avoid_elements`/`require_elements`) gets in-search evaluation for
+    /// free.
+    pub fn effective_route_constraints(&self) -> crate::constraints::RouteConstraints {
+        let mut constraints = self.route_constraints.clone();
+        constraints.forbidden_elements |= self.forbidden_elements;
+        constraints.required_elements |= self.required_element_present;
+        constraints
+    }
+
     /// Stable label for the search strategy selected by `beam_width`.
     /// `a_star` is the unlimited frontier; a positive width selects `beam`.
     pub const fn strategy_name(&self) -> &'static str {
@@ -3475,6 +3637,10 @@ pub(crate) fn find_routes_with_control_prepared(
     let mut nodes_expanded: u64 = 0;
     let mut max_depth_reached = false;
     let mut beam_limit_hit = false;
+    // Issue #296: the route policy this run enforces, resolved once
+    // (element masks folded in) rather than per accepted route.
+    let route_constraints = config.effective_route_constraints();
+    let mut route_constraint_diagnostics = RouteConstraintDiagnostics::default();
     let mut matched_templates: u64 = 0;
     let mut stock_hits: u64 = 0;
     let mut stock_lookup_diagnostics = StockLookupDiagnostics::default();
@@ -3498,7 +3664,10 @@ pub(crate) fn find_routes_with_control_prepared(
 
     let mut routes: Vec<Route> = Vec::new();
     let mut best_g_by_frontier: FxHashMap<FrontierKey, f64> = FxHashMap::default();
-    let mut heap: BinaryHeap<Node> = BinaryHeap::new();
+    // The frontier lives behind `SearchStrategy` (issue #296 item 4): this
+    // loop never touches a heap directly, so a different frontier discipline
+    // is a new implementation rather than a new branch in here.
+    let mut strategy = BestFirstStrategy::new();
     let mut sa_cache: FxHashMap<String, f64> = FxHashMap::default();
     let mut bb_cache: FxHashMap<String, bool> = FxHashMap::default();
     // The root comes from external text and may be canonical but not yet
@@ -3544,7 +3713,7 @@ pub(crate) fn find_routes_with_control_prepared(
         &mut stock_lookup_diagnostics,
         config.value_estimator.as_ref(),
     );
-    heap.push(Node {
+    strategy.push(Node {
         frontier: initial,
         path: None,
         depth: 0,
@@ -3554,7 +3723,7 @@ pub(crate) fn find_routes_with_control_prepared(
         family_key: None,
     });
 
-    'frontier: while let Some(node) = heap.pop() {
+    'frontier: while let Some(node) = strategy.pop() {
         #[cfg(not(target_arch = "wasm32"))]
         {
             nodes_popped += 1;
@@ -3599,7 +3768,8 @@ pub(crate) fn find_routes_with_control_prepared(
         if n_unsolved == 0 {
             let steps = collect_path(node.path.as_ref());
             let building_blocks = extract_building_blocks(&steps);
-            let candidate = Route {
+            #[allow(unused_mut)]
+            let mut candidate = Route {
                 steps,
                 depth: node.depth,
                 score: node.g,
@@ -3615,7 +3785,35 @@ pub(crate) fn find_routes_with_control_prepared(
             // depth-cap/expansion logic below exactly as an accepted
             // candidate would, and keeps looking for a valid one.
             let defects = route_integrity_defects(&candidate, &target_canonical);
-            if defects.is_empty() {
+            // Route-constraint gate (issue #296). Evaluated here, after the
+            // integrity boundary and before the route takes one of the
+            // `max_routes` slots, so an ineligible route costs the caller
+            // nothing but continued search. Skipped entirely when no clause
+            // is set, which keeps the default path byte-for-byte unchanged.
+            let constraint_rejection = if defects.is_empty() && !route_constraints.is_empty() {
+                if route_constraints.needs_derived_metrics() {
+                    // `route_cost`/`confidence`/`success_probability` are
+                    // filled in after the search for presentation; a clause
+                    // that reads one needs it now, for this candidate only.
+                    populate_route_metadata(
+                        std::slice::from_mut(&mut candidate),
+                        rules,
+                        max_rule_weight,
+                        config,
+                    );
+                }
+                let leaf_mask = if route_constraints.needs_element_masks() {
+                    route_leaf_element_mask(&candidate)
+                } else {
+                    0
+                };
+                route_constraints.rejection(&candidate, leaf_mask)
+            } else {
+                None
+            };
+            if let Some(clause) = constraint_rejection {
+                route_constraint_diagnostics.record(clause);
+            } else if defects.is_empty() {
                 if routes.is_empty() {
                     first_route_nodes_expanded = Some(nodes_expanded);
                     first_route_expansion_calls = Some(retro_cache_misses);
@@ -4215,7 +4413,7 @@ pub(crate) fn find_routes_with_control_prepared(
                 break 'frontier;
             }
             nodes_generated += 1;
-            heap.push(Node {
+            strategy.push(Node {
                 frontier: new_frontier,
                 path: new_path,
                 depth: node.depth + 1,
@@ -4226,26 +4424,16 @@ pub(crate) fn find_routes_with_control_prepared(
             });
         }
 
-        // --- Phase 3.2: Beam search pruning ---
-        if config.beam_width > 0 && heap.len() > config.beam_width {
+        // --- Phase 3.2: frontier bookkeeping (beam pruning today) ---
+        let FrontierPrune {
+            limit_hit,
+            eviction: eviction_stats,
+            trace_ranks,
+            diversity: diversity_stats,
+        } = strategy.after_expansion(config);
+        if limit_hit {
             beam_limit_hit = true;
         }
-        let (eviction_stats, trace_ranks, diversity_stats) = if config.retro_generator_slots == 0 {
-            beam_prune(
-                &mut heap,
-                config.beam_width,
-                config.beam_diversity_policy,
-                config.beam_diversity_slots,
-            )
-        } else {
-            beam_prune_with_direct_reservation(
-                &mut heap,
-                config.beam_width,
-                config.beam_diversity_policy,
-                config.beam_diversity_slots,
-                config.retro_generator_slots,
-            )
-        };
         if let Some((evicted_n, evicted_min, evicted_max, boundary)) = eviction_stats {
             crowd_out.beam_prune_invocations += 1;
             crowd_out.candidates_evicted_total += evicted_n as u64;
@@ -4351,6 +4539,7 @@ pub(crate) fn find_routes_with_control_prepared(
             tree_size_limit_reached,
             nodes_generated,
             priority_candidates_promoted,
+            route_constraints: route_constraint_diagnostics,
         },
         termination,
     })
@@ -4819,6 +5008,160 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&a).unwrap(),
             serde_json::to_string(&b).unwrap()
+        );
+    }
+
+    #[test]
+    fn route_constraints_default_is_a_no_op() {
+        let env = aspirin_env();
+        let rules = default_rules();
+        let aspirin = "CC(=O)Oc1ccccc1C(=O)O";
+        let (routes, stats) = find_routes(aspirin, &env, &rules, &cfg(4)).unwrap();
+        assert!(!routes.is_empty());
+        assert!(stats.route_constraints.is_empty());
+        // Nothing is serialized for an unconstrained run, so existing stats
+        // JSON consumers see no new field.
+        let json = serde_json::to_string(&stats).unwrap();
+        assert!(!json.contains("route_constraints"), "{json}");
+    }
+
+    /// Issue #296: the gate must cost the caller search effort, not routes.
+    /// A clause that rejects the route the unconstrained search would have
+    /// returned first has to be answered by continued search, not by an
+    /// empty result -- which is exactly what post-search filtering did.
+    #[test]
+    fn rejected_route_does_not_consume_a_max_routes_slot() {
+        let env = aspirin_env();
+        let rules = default_rules();
+        let aspirin = "CC(=O)Oc1ccccc1C(=O)O";
+        let one_route = SearchConfig {
+            max_routes: 1,
+            ..cfg(4)
+        };
+        let (baseline, _) = find_routes(aspirin, &env, &rules, &one_route).unwrap();
+        let first = baseline.first().expect("aspirin has at least one route");
+        let banned = first.building_blocks[0].clone();
+
+        let constrained = SearchConfig {
+            max_routes: 1,
+            route_constraints: crate::constraints::RouteConstraints {
+                avoid_building_blocks: vec![banned.clone()],
+                ..Default::default()
+            },
+            ..cfg(4)
+        };
+        let (routes, stats) = find_routes(aspirin, &env, &rules, &constrained).unwrap();
+        // The search saw the baseline route, rejected it, and kept going.
+        assert!(stats.route_constraints.rejected >= 1);
+        assert_eq!(
+            stats
+                .route_constraints
+                .by_clause
+                .get("avoid_building_blocks")
+                .copied(),
+            Some(stats.route_constraints.rejected)
+        );
+        assert_eq!(routes.len(), 1, "a different eligible route was available");
+        assert!(!routes[0].building_blocks.contains(&banned));
+    }
+
+    #[test]
+    fn unsatisfiable_constraint_is_reported_rather_than_silent() {
+        let env = aspirin_env();
+        let rules = default_rules();
+        let aspirin = "CC(=O)Oc1ccccc1C(=O)O";
+        let config = SearchConfig {
+            route_constraints: crate::constraints::RouteConstraints {
+                require_building_blocks: vec!["Clc1ccccc1Cl".to_string()],
+                ..Default::default()
+            },
+            ..cfg(4)
+        };
+        let (routes, stats) = find_routes(aspirin, &env, &rules, &config).unwrap();
+        assert!(routes.is_empty());
+        assert!(
+            stats.route_constraints.rejected > 0,
+            "a caller must be able to tell 'nothing eligible' from 'nothing found'"
+        );
+    }
+
+    #[test]
+    fn derived_metric_constraints_are_evaluated_in_search() {
+        let env = aspirin_env();
+        let rules = default_rules();
+        let aspirin = "CC(=O)Oc1ccccc1C(=O)O";
+        let config = SearchConfig {
+            route_constraints: crate::constraints::RouteConstraints {
+                // Unreachable: route_cost is a positive SA-score sum.
+                max_route_cost: Some(0.0),
+                ..Default::default()
+            },
+            ..cfg(4)
+        };
+        let (routes, stats) = find_routes(aspirin, &env, &rules, &config).unwrap();
+        assert!(routes.is_empty());
+        assert_eq!(
+            stats
+                .route_constraints
+                .by_clause
+                .get("max_route_cost")
+                .copied(),
+            Some(stats.route_constraints.rejected)
+        );
+    }
+
+    #[test]
+    fn element_masks_are_gated_in_search_and_counted() {
+        let env = aspirin_env();
+        let rules = default_rules();
+        let aspirin = "CC(=O)Oc1ccccc1C(=O)O";
+        // No aspirin route supplies iodine, so every complete route is
+        // rejected by the required-element clause at the acceptance
+        // boundary -- the same verdict `apply_route_element_constraints`
+        // used to reach afterwards, now counted and reached in-search.
+        // (`forbidden_elements` is not exercised here: it additionally has
+        // a candidate-time prune above the acceptance boundary, so a banned
+        // element usually stops routes from forming at all.)
+        let config = SearchConfig {
+            required_element_present: crate::chem_env::elem_symbols_to_mask("I"),
+            ..cfg(4)
+        };
+        let (routes, stats) = find_routes(aspirin, &env, &rules, &config).unwrap();
+        assert!(routes.is_empty());
+        assert_eq!(
+            stats
+                .route_constraints
+                .by_clause
+                .get("required_elements")
+                .copied(),
+            Some(stats.route_constraints.rejected)
+        );
+        assert!(stats.route_constraints.rejected > 0);
+    }
+
+    #[test]
+    fn route_constraint_diagnostics_are_deterministic_across_repeated_runs() {
+        let env = aspirin_env();
+        let rules = default_rules();
+        let aspirin = "CC(=O)Oc1ccccc1C(=O)O";
+        let config = SearchConfig {
+            max_routes: 3,
+            route_constraints: crate::constraints::RouteConstraints {
+                max_steps: Some(1),
+                ..Default::default()
+            },
+            ..cfg(4)
+        };
+        let (a_routes, a) = find_routes(aspirin, &env, &rules, &config).unwrap();
+        let (b_routes, b) = find_routes(aspirin, &env, &rules, &config).unwrap();
+        assert!(a_routes.iter().all(|route| route.steps.len() <= 1));
+        assert_eq!(
+            serde_json::to_string(&a_routes).unwrap(),
+            serde_json::to_string(&b_routes).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_string(&a.route_constraints).unwrap(),
+            serde_json::to_string(&b.route_constraints).unwrap()
         );
     }
 

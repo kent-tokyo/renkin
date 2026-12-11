@@ -1,6 +1,8 @@
 use std::fs;
 #[cfg(feature = "perf-instrumentation")]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "perf-instrumentation")]
+use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -210,15 +212,26 @@ pub struct ChemEnv {
 }
 
 impl ChemEnv {
+    /// Load a stock from a `.smi` text file or a compiled `.rstock` snapshot.
+    ///
+    /// Issue #86: a realistic vendor catalog is hundreds of megabytes of
+    /// `.smi` (AiZynthFinder's default public ZINC stock is 17,422,831
+    /// compounds), so the text form is no longer read into memory. The `.smi`
+    /// path streams line by line under
+    /// [`crate::io_limits::MAX_STOCK_FILE_BYTES`], leaving the identity hash
+    /// set as the only structure that grows with the catalog, instead of
+    /// paying for the file bytes plus a UTF-8 copy of them on top of it.
     pub fn load(path: &str) -> Result<Self> {
-        let bytes = crate::io_limits::read_bounded_bytes_file(path, "building blocks")
-            .with_context(|| format!("Failed to read building blocks from {path}"))?;
         let compiled_extension = std::path::Path::new(path)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("rstock"));
-        if compiled_extension
-            || bytes.starts_with(crate::compiled_stock::COMPILED_STOCK_MAGIC.as_bytes())
-        {
+        if compiled_extension || crate::compiled_stock::file_starts_with_magic(path)? {
+            let bytes = crate::io_limits::read_bounded_bytes_path_with_limit(
+                path,
+                "compiled building blocks",
+                crate::io_limits::MAX_COMPILED_STOCK_BYTES,
+            )
+            .with_context(|| format!("Failed to read building blocks from {path}"))?;
             let decoded = crate::compiled_stock::decode_compiled_stock(&bytes)
                 .with_context(|| format!("Failed to load compiled building blocks from {path}"))?;
             // Release the file buffer before allocating the hash table. The
@@ -227,14 +240,47 @@ impl ChemEnv {
             drop(bytes);
             return Ok(Self::from_canonical_smiles(decoded.canonical_smiles));
         }
-        let content = String::from_utf8(bytes)
-            .with_context(|| format!("building blocks {path} is not valid UTF-8"))?;
-        let smiles_iter = content
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|line| line.split_whitespace().next().map(str::to_owned));
-        Ok(Self::from_smiles_iter(smiles_iter))
+        let reader = crate::io_limits::open_bounded_reader_with_limit(
+            path,
+            "building blocks",
+            crate::io_limits::MAX_STOCK_FILE_BYTES,
+        )
+        .with_context(|| format!("Failed to read building blocks from {path}"))?;
+        Self::from_smi_reader(reader, path)
+    }
+
+    /// Streaming half of [`ChemEnv::load`]'s `.smi` path. Each line is read
+    /// under the shared line cap and dropped once its identity is interned,
+    /// so peak memory tracks the stock's unique identities, not the file.
+    /// Row-level behaviour is unchanged: blank and `#` lines are skipped, the
+    /// first whitespace-separated token is the SMILES, and an unparseable row
+    /// is skipped (`stock_import` is the path that accounts for rejections).
+    fn from_smi_reader(mut reader: impl std::io::BufRead, path: &str) -> Result<Self> {
+        let mut canon_set: FxHashSet<String> = FxHashSet::default();
+        let mut bb_count = 0usize;
+        while let Some(line) =
+            crate::io_limits::read_bounded_line(&mut reader, "building blocks line")
+                .with_context(|| format!("building blocks {path} could not be read"))?
+        {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some(smiles) = line.split_whitespace().next() else {
+                continue;
+            };
+            let Ok(canon) = canonical_stock_identity_from_smiles(smiles) else {
+                continue;
+            };
+            if canon_set.insert(canon) {
+                bb_count += 1;
+            }
+        }
+        Ok(Self {
+            canon_set,
+            bb_count,
+            small_molecule_terminal: None,
+        })
     }
 
     pub fn in_memory(smiles_list: &[&str]) -> Self {
@@ -1440,6 +1486,64 @@ pub fn reset_apply_retro_call_count() {
 #[cfg(not(feature = "perf-instrumentation"))]
 pub fn reset_apply_retro_call_count() {}
 
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_REACTION_NANOS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_POSTPROCESS_NANOS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_PRODUCT_SETS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-instrumentation")]
+static APPLY_PRODUCT_SETS_UNIQUE: AtomicU64 = AtomicU64::new(0);
+
+/// Wall-clock and work split of [`apply_retro`] across every call since the
+/// last [`reset_apply_retro_phase_nanos`], tracked only under the
+/// `perf-instrumentation` feature (the default build never touches these
+/// atomics, same as [`apply_retro_call_count`]).
+///
+/// `reaction` is time inside chematic's `run_reactants`/
+/// `run_reactants_with_rings` (SMARTS match enumeration plus product
+/// construction -- chematic does not split those two further for us).
+/// `postprocess` is RENKIN's own per-outcome work after the call returns:
+/// charge repair, the aromaticity-integrity screen, `split_fragments`'
+/// canonical-SMILES round-trip, and outcome dedup. `product_sets` counts
+/// the product sets chematic returned; `product_sets_unique` counts those
+/// that survived RENKIN's own outcome dedup, so the gap is exactly the
+/// re-processing that distinct atom-map orientations over one atom set
+/// cause.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+pub struct ApplyRetroPhaseNanos {
+    pub reaction: u64,
+    pub postprocess: u64,
+    pub product_sets: u64,
+    pub product_sets_unique: u64,
+}
+
+#[cfg(feature = "perf-instrumentation")]
+pub fn apply_retro_phase_nanos() -> ApplyRetroPhaseNanos {
+    ApplyRetroPhaseNanos {
+        reaction: APPLY_REACTION_NANOS.load(Ordering::Relaxed),
+        postprocess: APPLY_POSTPROCESS_NANOS.load(Ordering::Relaxed),
+        product_sets: APPLY_PRODUCT_SETS.load(Ordering::Relaxed),
+        product_sets_unique: APPLY_PRODUCT_SETS_UNIQUE.load(Ordering::Relaxed),
+    }
+}
+
+#[cfg(not(feature = "perf-instrumentation"))]
+pub fn apply_retro_phase_nanos() -> ApplyRetroPhaseNanos {
+    ApplyRetroPhaseNanos::default()
+}
+
+#[cfg(feature = "perf-instrumentation")]
+pub fn reset_apply_retro_phase_nanos() {
+    APPLY_REACTION_NANOS.store(0, Ordering::Relaxed);
+    APPLY_POSTPROCESS_NANOS.store(0, Ordering::Relaxed);
+    APPLY_PRODUCT_SETS.store(0, Ordering::Relaxed);
+    APPLY_PRODUCT_SETS_UNIQUE.store(0, Ordering::Relaxed);
+}
+
+#[cfg(not(feature = "perf-instrumentation"))]
+pub fn reset_apply_retro_phase_nanos() {}
+
 /// Repair a specific charge-loss defect in `[#N]` hash-atom template
 /// application (see `hash_atom_candidate_symbols`): expanding a spectator
 /// `[#7:m]`/`[#15:m]` into the literal, always-neutral candidate `N`/`n`/
@@ -1542,6 +1646,8 @@ fn apply_retro_impl(
         // Fast path: the ~57% of the corpus with no [#N] atoms, byte-for-
         // byte identical to this function's pre-Issue-88-fix behavior --
         // zero extra allocation or lookup.
+        #[cfg(feature = "perf-instrumentation")]
+        let reaction_t0 = Instant::now();
         let products = match prepared {
             Some(prepared) => prepared
                 .variants
@@ -1553,15 +1659,46 @@ fn apply_retro_impl(
                 .unwrap_or_default(),
             None => run_reactants(&rule.smirks, &[mol]).unwrap_or_default(),
         };
-        return products
-            .into_iter()
-            .map(|products| {
-                products
-                    .into_iter()
-                    .flat_map(|product_mol| split_fragments(&product_mol))
-                    .collect()
-            })
-            .collect();
+        #[cfg(feature = "perf-instrumentation")]
+        {
+            APPLY_REACTION_NANOS
+                .fetch_add(reaction_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            APPLY_PRODUCT_SETS.fetch_add(products.len() as u64, Ordering::Relaxed);
+        }
+        #[cfg(feature = "perf-instrumentation")]
+        let post_t0 = Instant::now();
+        // Distinct SMARTS embeddings over the same atoms can build the same
+        // product graphs, and chematic deliberately does not uniquify
+        // reaction matches by target atom set (swapping template atoms may
+        // produce distinct products, so it cannot). Two embeddings that
+        // yield byte-identical product SMILES, however, can only yield
+        // identical precursors: the fragment split and standardization
+        // below are pure functions of that string. Keying on the raw
+        // product SMILES therefore drops re-processing without dropping a
+        // single distinct product or stereochemistry -- and, unlike a
+        // precursor-level dedup, it does so *before* paying for
+        // `split_fragments`, which is where the cost actually is.
+        let mut seen_products: FxHashSet<Vec<String>> = FxHashSet::default();
+        let mut outcomes: Vec<Vec<PrecursorMol>> = Vec::with_capacity(products.len());
+        for product_set in products {
+            let canonical: Vec<String> = product_set.iter().map(canonical_smiles).collect();
+            if !seen_products.insert(canonical.clone()) {
+                continue;
+            }
+            outcomes.push(
+                canonical
+                    .iter()
+                    .flat_map(|product| split_fragments_from_canonical(product))
+                    .collect(),
+            );
+        }
+        #[cfg(feature = "perf-instrumentation")]
+        {
+            APPLY_POSTPROCESS_NANOS
+                .fetch_add(post_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            APPLY_PRODUCT_SETS_UNIQUE.fetch_add(seen_products.len() as u64, Ordering::Relaxed);
+        }
+        return outcomes;
     }
 
     // [#N] path: try every independently-validated concrete-element
@@ -1570,7 +1707,14 @@ fn apply_retro_impl(
     // agree on a real molecule don't double-count as separate outcomes.
     let mut outcomes: Vec<Vec<PrecursorMol>> = Vec::new();
     let mut seen_signatures: FxHashSet<Vec<String>> = FxHashSet::default();
+    let mut seen_products: FxHashSet<Vec<String>> = FxHashSet::default();
     let mut collect_products = |product_sets: Vec<Vec<Molecule>>| {
+        #[cfg(feature = "perf-instrumentation")]
+        let post_t0 = Instant::now();
+        #[cfg(feature = "perf-instrumentation")]
+        let unique_before = seen_products.len() as u64;
+        #[cfg(feature = "perf-instrumentation")]
+        APPLY_PRODUCT_SETS.fetch_add(product_sets.len() as u64, Ordering::Relaxed);
         for mut products in product_sets {
             for product_mol in products.iter_mut() {
                 repair_spectator_oxide_charge(product_mol);
@@ -1587,9 +1731,21 @@ fn apply_retro_impl(
             {
                 continue;
             }
-            let precursors: Vec<PrecursorMol> = products
-                .into_iter()
-                .flat_map(|product_mol| split_fragments(&product_mol))
+            // Two `[#N]` variants (or two embeddings of one variant) that
+            // build byte-identical product graphs can only split into
+            // identical precursors, so skip the whole fragment/
+            // standardization pass for a product set already seen instead of
+            // re-deriving its precursors and discarding them at the
+            // signature check below. The signature dedup stays as the
+            // authority for outcomes whose *products* differ but whose
+            // precursors agree.
+            let canonical: Vec<String> = products.iter().map(canonical_smiles).collect();
+            if !seen_products.insert(canonical.clone()) {
+                continue;
+            }
+            let precursors: Vec<PrecursorMol> = canonical
+                .iter()
+                .flat_map(|product| split_fragments_from_canonical(product))
                 .collect();
             let mut signature: Vec<String> = precursors.iter().map(|p| p.smiles.clone()).collect();
             signature.sort_unstable();
@@ -1597,22 +1753,42 @@ fn apply_retro_impl(
                 outcomes.push(precursors);
             }
         }
+        #[cfg(feature = "perf-instrumentation")]
+        {
+            APPLY_POSTPROCESS_NANOS
+                .fetch_add(post_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            APPLY_PRODUCT_SETS_UNIQUE.fetch_add(
+                seen_products.len() as u64 - unique_before,
+                Ordering::Relaxed,
+            );
+        }
     };
     match prepared {
         Some(prepared) => {
             for reaction in &prepared.variants {
+                #[cfg(feature = "perf-instrumentation")]
+                let reaction_t0 = Instant::now();
                 let products = match rings {
                     Some(rings) => reaction
                         .run_reactants_with_rings(&[mol], &[rings])
                         .unwrap_or_default(),
                     None => reaction.run_reactants(&[mol]).unwrap_or_default(),
                 };
+                #[cfg(feature = "perf-instrumentation")]
+                APPLY_REACTION_NANOS
+                    .fetch_add(reaction_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 collect_products(products);
             }
         }
         None => {
             for variant in application_smirks_variants(&rule.smirks).iter() {
-                collect_products(run_reactants(variant, &[mol]).unwrap_or_default());
+                #[cfg(feature = "perf-instrumentation")]
+                let reaction_t0 = Instant::now();
+                let products = run_reactants(variant, &[mol]).unwrap_or_default();
+                #[cfg(feature = "perf-instrumentation")]
+                APPLY_REACTION_NANOS
+                    .fetch_add(reaction_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                collect_products(products);
             }
         }
     }
@@ -1741,7 +1917,16 @@ pub struct PrecursorMol {
 /// Filters out chemically invalid fragments (aromatic atoms outside any ring) that
 /// arise from chematic's SMIRKS BFS leaking substituents across product templates.
 pub(crate) fn split_fragments(mol: &Molecule) -> Vec<PrecursorMol> {
-    canonical_smiles(mol)
+    split_fragments_from_canonical(&canonical_smiles(mol))
+}
+
+/// [`split_fragments`] for a caller that has already canonicalized the
+/// product molecule (the only thing `split_fragments` itself does with the
+/// `Molecule`), so a hot path that needs the canonical string anyway -- to
+/// recognize a product set it has already processed, say -- does not
+/// canonicalize the same graph twice.
+pub(crate) fn split_fragments_from_canonical(canonical: &str) -> Vec<PrecursorMol> {
+    canonical
         .split('.')
         .filter_map(|frag| {
             let m = parse(frag).ok()?;
@@ -3999,12 +4184,43 @@ mod tests {
 
     use super::*;
 
+    /// Issue #86: a stock larger than the shared 64 MiB text cap is exactly
+    /// the case this loader has to serve, so the cap it is held to must be
+    /// the stock-specific one and nothing smaller.
+    #[test]
+    fn load_accepts_a_stock_larger_than_the_shared_text_file_cap() {
+        const {
+            assert!(crate::io_limits::MAX_STOCK_FILE_BYTES > crate::io_limits::MAX_TEXT_FILE_BYTES);
+        }
+        // Its own directory: `tempfile_dir()` is shared per process and other
+        // tests remove it, which would race this one.
+        let directory = std::env::temp_dir().join(format!(
+            "renkin-chem-env-large-stock-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&directory).expect("create stock fixture directory");
+        let path = directory.join("stock.smi");
+        // One real entry, then padding comment lines past the old cap. Written
+        // as comments so the test exercises the reader's bound, not chemistry.
+        let mut content = String::from("CCO\n");
+        let filler = format!("#{}\n", "x".repeat(1023));
+        while content.len() as u64 <= crate::io_limits::MAX_TEXT_FILE_BYTES {
+            content.push_str(&filler);
+        }
+        std::fs::write(&path, &content).expect("write oversized stock fixture");
+        let result = ChemEnv::load(path.to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&directory);
+        let env = result.expect("a stock past the shared text cap must still load");
+        assert_eq!(env.bb_count(), 1);
+    }
+
     #[test]
     fn load_rejects_oversized_building_block_file() {
         let path =
             std::env::temp_dir().join(format!("renkin-chem-env-oversized-{}", std::process::id()));
         let file = std::fs::File::create(&path).expect("create sparse stock file");
-        file.set_len(crate::io_limits::MAX_TEXT_FILE_BYTES + 1)
+        file.set_len(crate::io_limits::MAX_STOCK_FILE_BYTES + 1)
             .expect("grow sparse stock file");
         let result = ChemEnv::load(path.to_str().unwrap());
         let _ = std::fs::remove_file(&path);

@@ -12,7 +12,7 @@ tool-neutral route-audit layer. It searches from target SMILES to a declared
 stock, then can audit routes from RENKIN, AiZynthFinder, Syntheseus, and
 SynPlanner with the same deterministic checks.
 
-Current release: **v1.0.15**.
+Current release: **v1.0.16**.
 
 ## Start here
 
@@ -65,6 +65,7 @@ yield, safety, or regulatory claim.
 
 Useful guides:
 
+- [Bring your own rules and model](guides/custom-rules-and-models.md)
 - [Private stock policy](guides/private-stock-policy.md)
 - [Chemical review rubric](guides/chemical-review-rubric.md)
 - [Evidence-carrying interchange](guides/evidence-carrying-interchange.md)

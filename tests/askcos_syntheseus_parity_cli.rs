@@ -227,6 +227,12 @@ fn capabilities_advertise_new_options() {
     ] {
         assert_eq!(v["search"][key], true, "{key}");
     }
+    // Same spelling as `search_stats.strategy` and the MCP contract, so an
+    // advertised name can be passed back to `--search-strategy` unchanged.
+    assert_eq!(
+        v["search"]["search_strategies"],
+        serde_json::json!(["a_star", "beam"])
+    );
 }
 
 #[test]

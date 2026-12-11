@@ -247,6 +247,46 @@ competitor is entitled to ask why. The validation run states `disabled` to stay
 comparable with the Phase 55 lineage while the publication configuration is
 decided; whichever is chosen, the manifest now proves which one ran.
 
+## Smoke run, 2026-12-11: what the RENKIN arm actually reported
+
+The 10-target VAL smoke ran on commit `cb15b5d` (`origin/main` after #321),
+RENKIN arm only, because the Docker daemon was unresponsive. 10/10
+`completed`, 8/10 `route_found`, no timeouts, peak RSS 267 MB, 3m52s wall for
+the sweep. `run_manifest.json` carried the ring-context block as intended
+(policy `disabled`, template sha256 `7e0d105d…`, sidecar `null`), and the arm
+id ends in `-disabled`.
+
+The run's value was not the numbers. Two reporting defects showed up, both of
+the same shape as the one the 1.0.16 review found, and both fixed in the same
+PR as this note:
+
+1. **The primary endpoint was never measured.**
+   `strict_route_to_shared_stock` was `null` for all 10 rows, so the report
+   printed `trials=0` under a heading that calls it the primary endpoint, while
+   `common_audit_status` read `fail=8, not_measured=2`. The audit had in fact
+   passed on all 8 routed targets: the legacy rows carry
+   `all_leaves_in_configured_stock=True`, `validator_confirmed_route_found=True`
+   and `target_element_accounting_status=accounted`, and `compare_run.py`'s own
+   summary reported `validator_confirmed_route_found_rate = 0.8`.
+   `convert_existing_rows.py` was reading
+   `strict_validated_route_to_configured_stock`, a key `PlannerComparisonRow`
+   does not have — the strict endpoint is derived, and `compare_aggregate.py`
+   derives it. So `strict` was always `None`, and the `"pass" if strict is True
+   else "fail"` branch then marked every parseable row `fail`. Both arms that
+   go through this converter, RENKIN and AiZynthFinder, were affected.
+2. **The whole-process elapsed time was reported as planning time.** The
+   converter copied `total_elapsed_ms` into `planning_elapsed_ms`, so the arm
+   claimed a planning time it never measured, with no `timing_bracket`. #300's
+   comparability guard then reported the missing bracket, which reads as a
+   bookkeeping gap rather than the missing measurement it was.
+
+Anything produced by a four-tool run before this fix understates the RENKIN and
+AiZynthFinder strict endpoint and overstates their audit failures. Re-derive
+from the legacy `*.jsonl` rows rather than trusting an old `report.json`.
+
+Two rows carried `stereo_center_count_mismatch` warnings
+(`uspto50k_val#L4762` ×3, `uspto50k_val#L3863` ×1); nothing crashed.
+
 ## Cleanup
 
 After the validation run, these can go:

@@ -23,6 +23,7 @@ RENKINは、routeを見つけるだけでなく、どのstock・policy・検証�
 | v1.0.11–1.0.13 | 時間・探索予算、単段展開、SynPlanner形式の入出力、HTML route report、batch planning | Phase 55 r2の再測定、モデル品質や実験成功の保証 |
 | v1.0.16（Issue #296・#72・#41） | route制約を探索の受理境界で判定（`max_routes`枠を消費しない）、MCPの予算引数、`--search-strategy`、Pythonの`retro_generator`と`validate_templates`、出荷corpusでring-context guardを既定`conservative`、条件・収率・文献のexplain/HTML出力 | 探索方式の追加（MCTS/Retro\*は計測の結果見送り）、収率予測、Phase 55 r2の再測定 |
 | 4製品cohort `four-tool-20261209-001` | 690 targetを新規凍結し、provenance auditはeligible・blockerなし（[登録](docs/benchmark/four-tool-cohort-registration-20261209.md)） | 結果。凍結cohortは公表用runまで実行しない |
+| 到達率の律速の切り分け（2026-12-11、固定100件） | 既定在庫514化合物で12/100。在庫条件だけを緩めると最大86/100まで動き、既定の解は失わない。深さ5→8は+3件、単段template差し替えは純+1件、実在庫100万件の併合は+17件（重原子12以下の仮定と併用しても仮定単独から+2件） | 86/100は仮定による上限で到達率ではない。在庫サイズを増やせば解決するということ |
 
 Phase 55のRSSとtime-to-first-routeは`not_measured`のままである。coverageの
 結果を、後から速度比較へ読み替えない。
@@ -31,9 +32,10 @@ Phase 55のRSSとtime-to-first-routeは`not_measured`のままである。covera
 
 | 順位 | Track | Status | 次の成果物 | 完了条件 |
 | --- | --- | --- | --- | --- |
-| P0 | **S1 AND/OR graph search** | Planned | 分子単位の価値更新を持つAND/ORグラフ探索（`SearchStrategy`の新しい選択肢として、既存のA*/beamは不変） | 同一cohort・stock・budgetで、既存のbeamより解けるtarget数が増え、invalid/regressionがない。2026-12の計測では既存探索への価値backup移植は効果がなかったため、展開数ではなく解けた集合で判定する |
-| P0 | **R1 Reaction rule extraction pipeline** | Planned | 反応データからルールを抽出・検証・選別し、`--templates`/`templates_path`へ渡すまでの再現可能なpipeline | 入力datasetのrevision、抽出設定、出力hashをmanifestに残し、`renkin doctor templates`/`validate_templates`を通し、同一cohortでの到達率を報告する |
+| P0 | **K1 Stock coverage** | Active | 到達した小分子が購入可能と判定されるための在庫の中身と照合（在庫tierの選び方、既定在庫との併合、`--small-molecule-terminal`が仮定で得た上限を実在庫で埋める） | 固定100件・同一予算で解けたtargetが+5件以上増え、既存の解を失わない。在庫のサイズではなく中身で説明できること |
 | P0 | **M1 MCP route selection** | Active | 検索結果の経路を`route_id`で選び、再検索せずに`validate_route`/`explain_route`が直接扱う（初回リリースは第3段階まで） | 選んだ経路が検索結果とbyte一致で検証・説明され、`route_id`の不一致や失効は明示的なerrorになる |
+| P1 | **S1 AND/OR graph search** | Deferred | なし（2026-12の計測で見送り） | 到達率に余地がないため着手しない。無制限A*とbeam 100は同じ12/100で予算3倍でも不変、深さ5→8は+3件。再検討は在庫律速が外れた後 |
+| P1 | **R1 Reaction rule extraction pipeline** | Planned | 反応データからルールを抽出・検証・選別し、`--templates`/`templates_path`へ渡すまでの再現可能なpipeline | 入力datasetのrevision、抽出設定、出力hashをmanifestに残し、`renkin doctor templates`/`validate_templates`を通し、同一cohortでの到達率を報告する。単段の質は在庫制約が外れてから効く二次要因（smt12単独69→テンプレ併用75） |
 | P1 | **55.0 Four-tool benchmark** | Active | 凍結cohort `four-tool-20261209-001`でのMac検証run（VAL targetのみ）と、Linux機での公表用run | 全armの同一資源条件・入力hash・ring-context policy・raw rowを保存し、未計測値を推測で埋めない |
 | P1 | **Issue #296 remainder** | Planned | `max_routes`が大きいときの早期停止、`--beam-width`既定値の見直し | 既定変更は出力が変わる利用者向けのupgrade noteと、同一cohortでの解けた集合の比較を伴う |
 | P1 | **55.x Accuracy diagnosis** | Gated | 失敗targetの最初の損失点に対応する単一仮説のA/B | 同一cohort・stock・budgetで、invalid/regressionなしを確認してから採用 |
@@ -44,12 +46,34 @@ Phase 55のRSSとtime-to-first-routeは`not_measured`のままである。covera
 
 ## Track detail
 
+### K1 — stock coverage
+
+2026-12-11に固定100件・同一予算で1軸ずつ緩めて測った結果、解けたtargetを決めて
+いたのは在庫（購入可能集合）だった。既定在庫514化合物で12/100、重原子12以下を
+買えると見なすだけで69/100、16以下で86/100。緩めたarmは既定の解を完全に包含し、
+展開数は逆に減る（16,156→4,143）。一方、深さ5→8は+3件、単段templateの差し替えは
+純+1件。
+
+ただし`--small-molecule-terminal`は「重原子N個以下は買える」という仮定による緩和で
+実在庫の照合ではないので、86/100は上限であって到達率ではない。実在庫100万件
+（eMolecules由来tierを既定在庫に併合）では29/100、重原子12以下の仮定と併用しても
+71件で仮定単独の69件から+2件しか動かない。つまり律速は在庫のサイズではなく
+**到達した小分子が購入可能と判定されないこと**、すなわち在庫の中身の選び方と
+canonical SMILES完全一致の照合である。K1はそこを扱う。
+
+判定基準は固定100件で解けたtargetが+5件以上（2026-12-11合意）。速度や展開数では
+採否を決めない。
+
 ### S1 / R1 — search and reaction coverage
 
-2026-12の計測（Issue #296）では、無制限A*のfrontier爆発はbeamでほぼ除去済みで、
-解けるtargetを律速しているのは単段の化学知識だった。したがってS1は探索方式を
-入れ替えるだけでなく、R1で増やしたルールと組み合わせて、同一条件での到達率で
-評価する。どちらも既定の探索出力を黙って変えず、明示的な選択肢として追加する。
+S1（AND/ORグラフ探索）は上の計測で見送った。無制限A*とbeam 100は同じ12/100を返し、
+予算を3倍にしても増えない。既存探索への分子単位の価値backup移植も効果がなかった
+（A*で展開数−0.6%、beamでは悪化）。探索方式の置換は到達率の判定基準を満たす見込みが
+ないため、在庫律速が外れるまで着手しない。
+
+R1（ルール抽出pipeline）は残す。単段の質は在庫制約が外れてから効き始める二次要因で、
+在庫を緩めた状態ではtemplate差し替えが69→75件と効く。既定の探索出力を黙って変えず、
+明示的な選択肢として追加する。
 
 ### M1 — MCP route selection
 

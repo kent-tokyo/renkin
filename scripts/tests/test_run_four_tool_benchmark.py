@@ -5,6 +5,8 @@ from pathlib import Path
 from scripts.four_tool_record import FourToolRecord
 from scripts.run_four_tool_benchmark import (
     external_command,
+    legacy_command,
+    ring_context_provenance,
     merge_rows,
     sha256_file,
     validate_formal_inputs,
@@ -72,6 +74,63 @@ class FourToolBenchmarkTests(unittest.TestCase):
 
     def test_report_writer_is_available_from_unified_runner(self):
         self.assertTrue(callable(write_report_outputs))
+
+    @staticmethod
+    def _ring_args(policy, sidecar=None, templates="data/templates_extracted_500.smi"):
+        return argparse.Namespace(
+            ring_context_policy=policy, ring_context_sidecar=sidecar, templates=templates,
+        )
+
+    def test_ring_context_disabled_records_the_template_hash(self):
+        provenance = ring_context_provenance(self._ring_args("disabled"))
+        self.assertEqual(provenance["policy"], "disabled")
+        self.assertIsNone(provenance["sidecar"])
+        self.assertEqual(len(provenance["templates"]["sha256"]), 64)
+
+    def test_ring_context_guard_without_a_sidecar_is_rejected(self):
+        with self.assertRaises(ValueError):
+            ring_context_provenance(self._ring_args("conservative"))
+
+    def test_ring_context_sidecar_must_match_the_loaded_templates(self):
+        # The shipped sidecar covers the 500-template corpus only. Pointing a
+        # guarded run at another corpus has to fail loudly rather than fall
+        # back to an unguarded search.
+        with self.assertRaises(ValueError) as caught:
+            ring_context_provenance(self._ring_args(
+                "conservative", sidecar="data/ring_context_metadata_500.json",
+                templates="data/comparison/sample_full_sorted.jsonl",
+            ))
+        self.assertIn("regenerate it with", str(caught.exception))
+
+    def test_ring_context_shipped_pair_is_accepted_and_recorded(self):
+        provenance = ring_context_provenance(self._ring_args(
+            "conservative", sidecar="data/ring_context_metadata_500.json",
+        ))
+        self.assertEqual(
+            provenance["sidecar"]["template_file_sha256"],
+            provenance["templates"]["sha256"],
+        )
+
+    def test_ring_context_sidecar_is_rejected_when_the_guard_is_off(self):
+        with self.assertRaises(ValueError):
+            ring_context_provenance(self._ring_args(
+                "disabled", sidecar="data/ring_context_metadata_500.json",
+            ))
+
+    def test_legacy_command_states_the_ring_context_policy(self):
+        args = argparse.Namespace(
+            target_manifest="targets.jsonl", sample_size=10, comparison_mode="shared_stock",
+            repo_root=".", renkin="renkin", stock="stock.smi",
+            templates="data/templates_extracted_500.smi",
+            public_data_dir="public", aizynthfinder_image="image:4.4.1",
+            timeout_s=150, grace_s=10,
+            ring_context_policy="conservative",
+            ring_context_sidecar="data/ring_context_metadata_500.json",
+        )
+        command = legacy_command(args, "renkin", Path("rows.jsonl"))
+        self.assertIn("--ring-context-policy", command)
+        self.assertEqual(command[command.index("--ring-context-policy") + 1], "conservative")
+        self.assertIn("data/ring_context_metadata_500.json", command)
 
 
 if __name__ == "__main__":

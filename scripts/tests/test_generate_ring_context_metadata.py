@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import unittest
@@ -129,9 +130,13 @@ class TestTemplateIdForSmirks(unittest.TestCase):
         self.assertEqual(len(tid), len("smirks-sha256:") + 64)
 
 
+# Only rdkit/rdchiral are needed here. The gate used to include
+# datasets/huggingface_hub because the script imported all four together;
+# since the `--reactions` path needs no dataset access, the imports (and
+# this gate) are split accordingly.
 @unittest.skipUnless(
-    gen.HAVE_DEPS,
-    "requires rdkit/rdchiral/datasets/huggingface_hub (see scripts/requirements-ring-context.txt)",
+    gen.HAVE_CHEM_DEPS,
+    "requires rdkit/rdchiral (see scripts/requirements-ring-context.txt)",
 )
 class TestRdkitDependentHelpers(unittest.TestCase):
     def test_mapped_bonds_extracts_map_pairs(self):
@@ -144,6 +149,128 @@ class TestRdkitDependentHelpers(unittest.TestCase):
     def test_real_mapped_bonds_from_parsed_molecule(self):
         mol = gen.Chem.MolFromSmiles("[CH3:1][NH2:2]")
         self.assertEqual(gen.real_mapped_bonds(mol), {(1, 2)})
+
+
+class TestLoadLocalReactionRows(unittest.TestCase):
+    """`--reactions <file>`: classifying ring context from the caller's own
+    corpus instead of the shipped HuggingFace one.
+
+    This is the gap that made `docs/guides/custom-rules-and-models.md`'s
+    instructions impossible to follow: the guide told readers to generate a
+    sidecar for their own template file, and this script could only read
+    `bisectgroup/USPTO_50K`. Without a sidecar, a self-extracted rule set
+    runs with the ring-context guard off, so the shipped corpus was guarded
+    and the user's own never could be.
+    """
+
+    def write(self, text):
+        import tempfile
+
+        handle = tempfile.NamedTemporaryFile("w", suffix=".smi", delete=False)
+        handle.write(text)
+        handle.close()
+        return handle.name
+
+    def test_rows_have_the_shape_the_dataset_path_yields(self):
+        path = self.write("[CH3:1][OH:2]>>[CH3:1][Br:3]\n")
+        rows, skipped = gen.load_local_reaction_rows(path)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(
+            rows, [{"reactants": "[CH3:1][OH:2]", "product": "[CH3:1][Br:3]", "id": "0"}]
+        )
+
+    def test_comments_and_blank_lines_are_skipped_silently(self):
+        """The curated corpus this reads starts with a provenance header, so
+        a `#` line must not count as a malformed row."""
+        path = self.write("# RENKIN curated reactions\n\n[C:1]>>[C:1]\n")
+        rows, skipped = gen.load_local_reaction_rows(path)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(skipped, 0)
+
+    def test_malformed_lines_are_counted_not_guessed_at(self):
+        path = self.write("no arrow here\nA>>B>>C\n[C:1]>>[C:1]\n")
+        rows, skipped = gen.load_local_reaction_rows(path)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(skipped, 2)
+
+    def test_only_the_first_tab_column_is_read(self):
+        path = self.write("[C:1]>>[C:1]\textra\n")
+        rows, _ = gen.load_local_reaction_rows(path)
+        self.assertEqual(rows[0]["product"], "[C:1]")
+
+    def test_ids_are_positional_and_stable(self):
+        path = self.write("[C:1]>>[C:1]\n[N:1]>>[N:1]\n")
+        rows, _ = gen.load_local_reaction_rows(path)
+        self.assertEqual([r["id"] for r in rows], ["0", "1"])
+
+    def test_rows_content_sha256_accepts_local_rows(self):
+        """The provenance hash is computed over the same three fields for
+        both sources, so a local corpus records a comparable digest."""
+        path = self.write("[C:1]>>[C:1]\n")
+        rows, _ = gen.load_local_reaction_rows(path)
+        self.assertEqual(len(gen.rows_content_sha256(rows)), 64)
+
+
+@unittest.skipUnless(
+    gen.HAVE_CHEM_DEPS,
+    "requires rdkit/rdchiral (see scripts/requirements-ring-context.txt)",
+)
+class TestLocalCorpusEndToEnd(unittest.TestCase):
+    AMIDE = (
+        "[CH3:1][C:2](=[O:3])[OH:4].[NH2:5][CH3:6]"
+        ">>[CH3:1][C:2](=[O:3])[NH:5][CH3:6]"
+    )
+
+    def test_sidecar_for_a_local_corpus_pins_the_template_file_and_the_corpus(self):
+        import json
+        import subprocess
+        import tempfile
+
+        scripts_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = os.path.join(tmp, "curated.smi")
+            with open(corpus, "w") as f:
+                f.write(f"# header\n{self.AMIDE}\n")
+            templates = os.path.join(tmp, "templates.smi")
+            subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(scripts_dir, "extract_templates.py"),
+                    "--reactions", corpus,
+                    "--top", "10",
+                    "--output", templates,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            sidecar = os.path.join(tmp, "sidecar.json")
+            subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(scripts_dir, "generate_ring_context_metadata.py"),
+                    "--templates", templates,
+                    "--reactions", corpus,
+                    "--output", sidecar,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            with open(sidecar) as f:
+                written = json.load(f)
+            with open(templates, "rb") as f:
+                templates_bytes = f.read()
+            self.assertEqual(
+                written["template_file_sha256"],
+                hashlib.sha256(templates_bytes).hexdigest(),
+                "the guard refuses a sidecar whose template hash does not match, so "
+                "this field is the whole contract",
+            )
+            self.assertEqual(written["source_reactions_file"], corpus)
+            self.assertEqual(len(written["source_reactions_file_sha256"]), 64)
+            # No HuggingFace fields are invented for a local corpus.
+            self.assertNotIn("source_dataset", written)
+            self.assertIsNone(written["datasets_version"])
+            self.assertTrue(written["templates"], "every template is classified")
 
 
 if __name__ == "__main__":

@@ -282,6 +282,16 @@ fn comma_separated(value: &str) -> Vec<String> {
 ///     ring_context_sidecar_path (str | None): Ring-context metadata JSON for
 ///         a template file the built-in sidecar does not cover; requires an
 ///         active ``ring_context_policy``. Default: ``None``.
+///     rule_set_path (str | None): Path to a rule-set manifest JSON
+///         (``scripts/build_rule_set_manifest.py``), supplying a template
+///         corpus and the ring-context sidecar generated for it as one
+///         hash-verified unit. Every hash in the manifest is re-checked
+///         against the files on disk and a mismatch raises, so a rule set
+///         built from your own reactions runs with the ring-context guard
+///         on by default, as the shipped corpus does. Mutually exclusive
+///         with ``templates_path``/``ring_context_sidecar_path``. Validate
+///         one up front with ``renkin.validate_rule_set``. Default:
+///         ``None``.
 ///     template_metadata_path (str | None): Path to a JSON metadata sidecar
 ///         (curated conditions/yields/warnings/references keyed by
 ///         `template_id`, see ``renkin template ids``). Matching steps get an
@@ -452,7 +462,7 @@ fn comma_separated(value: &str) -> Vec<String> {
 ///     routes = json.loads(renkin.find_routes("CC(=O)Oc1ccccc1C(=O)O", depth=3))
 ///     print(routes["routes_found"])
 #[pyfunction]
-#[pyo3(name = "find_routes", signature = (target, depth=5, max_routes=5, beam_width=0, building_blocks=None, avoid_elements="", require_elements="", verbose=false, bb_prices_path=None, templates_path=None, template_metadata_path=None, reranker_model_path=None, reranker_freq_table_path=None, top_templates=None, search_mode="standard", coverage_templates_path=None, coverage_timeout_seconds=None, coverage_beam_width=None, search_diagnostics=false, spectator_bond_policy="off", element_accounting_policy="off", beam_diversity_policy="off", beam_diversity_slots=0, avoid_building_blocks="", require_building_blocks="", max_route_cost=None, min_confidence=None, min_success_probability=None, require_reaction_families="", avoid_reaction_families="", prefer_reaction_families="", max_steps=None, candidate_trace_limit=None, time_limit_seconds=None, exclude_target_from_stock=false, cluster=false, n_clusters=None, max_clusters=5, max_expansions=None, first_route_stats=false, banned_molecules=None, route_diversity=false, diversity_radius=0.999, max_branching=None, small_molecule_terminal=None, max_tree_size=None, priority_templates=None, search_stats=false, retro_generator=None, retro_generator_slots=0, retro_generator_id="python-callable", retro_generator_version="unversioned", retro_generator_sha256=None, ring_context_policy=None, ring_context_sidecar_path=None))]
+#[pyo3(name = "find_routes", signature = (target, depth=5, max_routes=5, beam_width=0, building_blocks=None, avoid_elements="", require_elements="", verbose=false, bb_prices_path=None, templates_path=None, template_metadata_path=None, reranker_model_path=None, reranker_freq_table_path=None, top_templates=None, search_mode="standard", coverage_templates_path=None, coverage_timeout_seconds=None, coverage_beam_width=None, search_diagnostics=false, spectator_bond_policy="off", element_accounting_policy="off", beam_diversity_policy="off", beam_diversity_slots=0, avoid_building_blocks="", require_building_blocks="", max_route_cost=None, min_confidence=None, min_success_probability=None, require_reaction_families="", avoid_reaction_families="", prefer_reaction_families="", max_steps=None, candidate_trace_limit=None, time_limit_seconds=None, exclude_target_from_stock=false, cluster=false, n_clusters=None, max_clusters=5, max_expansions=None, first_route_stats=false, banned_molecules=None, route_diversity=false, diversity_radius=0.999, max_branching=None, small_molecule_terminal=None, max_tree_size=None, priority_templates=None, search_stats=false, retro_generator=None, retro_generator_slots=0, retro_generator_id="python-callable", retro_generator_version="unversioned", retro_generator_sha256=None, ring_context_policy=None, ring_context_sidecar_path=None, rule_set_path=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn find_routes_py(
     target: &str,
@@ -510,6 +520,7 @@ pub fn find_routes_py(
     retro_generator_sha256: Option<String>,
     ring_context_policy: Option<&str>,
     ring_context_sidecar_path: Option<&str>,
+    rule_set_path: Option<&str>,
 ) -> PyResult<String> {
     let search_started = std::time::Instant::now();
     if max_tree_size == Some(0) {
@@ -670,6 +681,58 @@ pub fn find_routes_py(
     let env = match small_molecule_terminal {
         Some(max_heavy_atoms) => env.with_small_molecule_terminal(max_heavy_atoms),
         None => env,
+    };
+
+    // Issue #296 item 5: `rule_set_path` is one hash-verified unit -- a
+    // template corpus plus the ring-context sidecar generated for it. It
+    // resolves to exactly the arguments a caller could pass by hand, so
+    // nothing downstream of here behaves differently; what it buys is that
+    // a rule set extracted from the caller's own data arrives with its
+    // sidecar, and so runs guarded by default like the shipped corpus does.
+    let rule_set = match rule_set_path {
+        None => None,
+        Some(path) => {
+            if templates_path.is_some() || ring_context_sidecar_path.is_some() {
+                return Err(PyValueError::new_err(
+                    "rule_set_path already supplies templates_path and \
+                     ring_context_sidecar_path; pass rule_set_path or those two, not both",
+                ));
+            }
+            Some(
+                crate::rule_set::load_rule_set_for_planning(path)
+                    .map_err(|e| PyValueError::new_err(format!("{e:#}")))?,
+            )
+        }
+    };
+    let rule_set_templates = rule_set
+        .as_ref()
+        .map(|r| r.templates_path.to_string_lossy().into_owned());
+    let rule_set_sidecar = rule_set.as_ref().and_then(|r| {
+        r.ring_context_sidecar_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+    });
+    let templates_path = templates_path.or(rule_set_templates.as_deref());
+    // `ring_context_policy="disabled"` is the explicit opt-out and must
+    // keep working for a rule set too (reproduction runs of the unguarded
+    // arm depend on it). A sidecar with no active policy is an error, so
+    // the rule set's own sidecar is withheld in that case rather than
+    // turning the opt-out into a rejected call. Coverage mode is excluded
+    // for the same reason the built-in sidecar's default excludes it: an
+    // active policy is rejected there outright.
+    let ring_context_disabled = ring_context_policy
+        .map(|p| p.trim().replace('_', "-"))
+        .as_deref()
+        == Some("disabled");
+    let rule_set_sidecar_usable = !ring_context_disabled && search_mode != "coverage";
+    let ring_context_sidecar_path = ring_context_sidecar_path.or(if rule_set_sidecar_usable {
+        rule_set_sidecar.as_deref()
+    } else {
+        None
+    });
+    let ring_context_policy = match (ring_context_policy, &rule_set_sidecar) {
+        (None, Some(_)) if rule_set_sidecar_usable => Some("conservative"),
+        (explicit, _) => explicit,
     };
 
     let mut rules = default_rules();
@@ -1414,6 +1477,44 @@ pub fn validate_templates_py(templates_path: &str) -> PyResult<String> {
     serde_json::to_string(&report).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+/// Validate a rule set -- a template corpus plus the ring-context sidecar
+/// generated for it -- as one unit (Issue #296 item 5).
+///
+/// This is the report ``renkin doctor rule-set`` prints, from the same
+/// code, so an extraction pipeline can gate on a rule set before shipping
+/// it rather than discover a mismatched sidecar during a planning run. It
+/// re-hashes every file the manifest names: a manifest that passes here
+/// is one ``find_routes(rule_set_path=...)`` will accept.
+///
+/// Args:
+///     manifest_path: Path to a rule-set manifest JSON, as written by
+///         ``scripts/build_rule_set_manifest.py``.
+///
+/// Returns:
+///     A JSON string with ``manifest_path``, ``rule_set_id``, ``overall``
+///     (``pass``/``warn``/``fail``), ``checks``, and ``templates`` -- the
+///     nested ``validate_templates`` report for the rule set's own
+///     template file (``null`` when that file could not be read).
+///
+/// Raises:
+///     ValueError: the manifest itself cannot be read or is not a valid
+///         rule-set manifest. Anything wrong with what it *describes* is
+///         reported as a failing check instead.
+///
+/// Example::
+///
+///     import json, renkin
+///     report = json.loads(renkin.validate_rule_set("data/my_rules.rule_set.json"))
+///     if report["overall"] == "fail":
+///         raise SystemExit(report["checks"])
+#[pyfunction]
+#[pyo3(name = "validate_rule_set", signature = (manifest_path))]
+pub fn validate_rule_set_py(manifest_path: &str) -> PyResult<String> {
+    let report = crate::rule_set::build_rule_set_doctor_report(manifest_path)
+        .map_err(|e| PyValueError::new_err(format!("{e:#}")))?;
+    serde_json::to_string(&report).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 /// Audit an already-completed retrosynthesis route (RENKIN or AiZynthFinder
 /// export) for structural integrity, stock coverage, element accounting,
 /// and forward-reaction reproducibility -- the first Python binding for
@@ -1499,6 +1600,7 @@ pub fn renkin(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(validate_forward_py, m)?)?;
     m.add_function(wrap_pyfunction!(audit_route_py, m)?)?;
     m.add_function(wrap_pyfunction!(validate_templates_py, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_rule_set_py, m)?)?;
     m.add_function(wrap_pyfunction!(expand_py, m)?)?;
     #[cfg(feature = "depict")]
     m.add_function(wrap_pyfunction!(routes_html_py, m)?)?;

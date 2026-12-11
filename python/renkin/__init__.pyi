@@ -94,6 +94,7 @@ def find_routes(
     retro_generator_sha256: str | None = None,
     ring_context_policy: str | None = None,
     ring_context_sidecar_path: str | None = None,
+    rule_set_path: str | None = None,
 ) -> str: ...
 def expand(
     target: str,

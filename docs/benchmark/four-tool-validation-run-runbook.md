@@ -128,6 +128,7 @@ python3 scripts/run_four_tool_benchmark.py \
   --renkin ./target/release/renkin \
   --stock "$DATA/data/comparison/formal_v1.0.3_candidate_20260908/stock_union_eMolecules_renkin_canonical.rstock" \
   --templates data/templates_extracted_5000.smi \
+  --ring-context-policy disabled \
   --public-data-dir "$DATA/data/comparison/aizynthfinder_public_data" \
   --aizynthfinder-image <image> \
   --timeout-s 31 --grace-s 10 \
@@ -136,6 +137,10 @@ python3 scripts/run_four_tool_benchmark.py \
   --report-output artifacts/val-smoke-10/report.json \
   --markdown-report-output artifacts/val-smoke-10/report.md
 ```
+
+The guard policy is now a required argument, with no default, and the run
+manifest records it next to the template and sidecar hashes. See the next
+section for why the smoke run states `disabled`.
 
 Check in the report, not by eye:
 
@@ -189,6 +194,58 @@ What this run can establish: the adapters work, the stock matching is right, the
 timing brackets agree, the resumable loop survives interruption, and the
 approximate shape of the numbers. What it cannot establish: anything published.
 Write it up as a validation record and say so in the title.
+
+## The ring-context guard is coupled to the template corpus
+
+Found 2026-12-11, from an external review of 1.0.16, and confirmed in the code.
+
+`scripts/run_four_tool_benchmark.py` passed no ring-context policy to
+`compare_run.py`, whose own default is `disabled`; and
+`compare_renkin_adapter.py` passes an explicit `--ring-context-policy disabled`
+whenever a `--templates` path is given without a policy
+(`scripts/compare_renkin_adapter.py:307-316`). So every four-tool run so far
+would have measured an **unguarded** RENKIN while the shipped CLI default is
+`conservative`. The runner now **requires** `--ring-context-policy` and records
+it in the run manifest with the template and sidecar hashes.
+
+The second half is sharper. The built-in sidecar
+`data/ring_context_metadata_500.json` was generated from
+`data/templates_extracted_500.smi` and carries that file's hash
+(`src/ring_context.rs:190-200`). Against any other corpus the binary declines
+it: with a policy given and no sidecar it exits 1 (`src/main.rs:1642-1650`),
+and with no policy at all it silently resolves to `Disabled`
+(`src/main.rs:1601-1613`). **There is no shipped sidecar for the 5,000-template
+corpus**, so `conservative` on that corpus requires generating one:
+
+```sh
+python3 scripts/generate_ring_context_metadata.py \
+  --templates data/templates_extracted_5000.smi \
+  --output data/ring_context_metadata_5000.json
+```
+
+This needs the USPTO-50k training split and rdkit, so do it before the
+measurement window. The runner refuses a sidecar whose recorded
+`template_file_sha256` is not the corpus being loaded, which is what makes a
+500-sidecar-with-5,000-corpus mistake loud instead of silently unguarded.
+
+This collides with the protocol's Arm N pin of `conservative`, and the collision
+is a real decision, not a bug:
+
+- The Phase 55 lineage that produced 481/690 (69.71%) used the 5,000-template
+  corpus (`docs/benchmark/phase55-val-recovery-rerun.md`) **unguarded** — the
+  adapter was not passing a policy at the time. Continuity with that number
+  means the 5,000 corpus.
+- Measuring the configuration a user actually gets from a shipped RENKIN means
+  `data/templates_extracted_500.smi` with `conservative`, which is the only
+  pair the shipped sidecar covers, and which is also not gitignored.
+- The guard costs reachability: on 500 targets, shared-stock reach was 73/500
+  guarded against 77/500 unguarded (exact McNemar `p=0.125`,
+  `data/comparison/results_500/conservative_vs_disabled.md`).
+
+So a published headline has to name both the corpus and the policy, and a
+competitor is entitled to ask why. The validation run states `disabled` to stay
+comparable with the Phase 55 lineage while the publication configuration is
+decided; whichever is chosen, the manifest now proves which one ran.
 
 ## Cleanup
 

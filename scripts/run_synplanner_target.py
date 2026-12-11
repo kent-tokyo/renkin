@@ -76,11 +76,24 @@ def run(args: argparse.Namespace) -> FourToolRecord:
         return failed_record(args, "parse_error", f"missing export artifact: {results_path}")
     try:
         results = load_export(results_path)
+        # SynPlanner keys its export by an RDKit-canonical SMILES, which is
+        # not always the manifest's spelling of the same molecule, so an exact
+        # key hit is the exception rather than the rule. One process plans one
+        # target here, so a single entry is that target -- but accept it only
+        # when there is exactly one, and record which key it came under, so a
+        # multi-target configuration cannot silently attribute another
+        # molecule's routes to this row.
+        export_keys = list(results)
         routes = results.get(args.target_smiles)
-        if routes is None and len(results) == 1:
-            routes = next(iter(results.values()))
+        export_key = args.target_smiles if routes is not None else None
         if routes is None:
-            raise ValueError("target SMILES is absent from SynPlanner export")
+            if len(export_keys) != 1:
+                raise ValueError(
+                    "target SMILES is absent from SynPlanner export and the export does not "
+                    f"hold exactly one target: keys={export_keys[:5]}"
+                )
+            export_key = export_keys[0]
+            routes = results[export_key]
         audit = None
         warning = None
         if routes:
@@ -97,6 +110,7 @@ def run(args: argparse.Namespace) -> FourToolRecord:
             raw_output_sha256=hashlib.sha256(results_path.read_bytes()).hexdigest(),
             audit=audit, total_elapsed_ms=elapsed_ms,
             resource_enforcement=enforcement_label(),
+            export_key=export_key,
         )
         if warning:
             record.warnings.append(warning)

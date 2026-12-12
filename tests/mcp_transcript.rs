@@ -155,6 +155,25 @@ fn legacy_transcript_stdout_matches_golden_fixture_structurally() {
             ] {
                 assert!(plan_properties.remove(key).is_some(), "missing {key}");
             }
+            // validate_route / explain_route accept a session `route_id` as
+            // an alternative to `smiles` (MCP route selection, stage 3):
+            // the schema gains `route_id`, and `required: ["smiles"]`
+            // becomes `oneOf` over smiles / route_id. Undo exactly that.
+            for tool_index in [1, 2] {
+                g2["result"]["tools"][tool_index]["description"] = Value::Null;
+                w2["result"]["tools"][tool_index]["description"] = Value::Null;
+                let schema = &mut g2["result"]["tools"][tool_index]["inputSchema"];
+                assert_eq!(
+                    schema["oneOf"],
+                    serde_json::json!([{"required": ["smiles"]}, {"required": ["route_id"]}])
+                );
+                let schema = schema.as_object_mut().unwrap();
+                schema.remove("oneOf");
+                schema.insert("required".into(), serde_json::json!(["smiles"]));
+                let props = schema["properties"].as_object_mut().unwrap();
+                assert!(props.remove("route_id").is_some(), "missing route_id");
+                props["smiles"]["description"] = serde_json::json!("Target molecule SMILES");
+            }
             assert_eq!(
                 g2,
                 w2,

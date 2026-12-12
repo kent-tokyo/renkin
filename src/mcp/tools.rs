@@ -10,10 +10,30 @@ use crate::chem_env::{self, elem_symbols_to_mask};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::coverage_mode;
 use crate::display::{explain_route, format_route_tree};
+use crate::mcp::route_store::{Lookup, RouteStore, StoredRoute};
 use crate::search::{self, Route, SearchConfig, SearchEngine};
 use crate::validation::step_balanced;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
+
+thread_local! {
+    static SEARCH_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one search-engine invocation on the current thread. Tool handlers
+/// run synchronously on the thread that handles the request, so a test can
+/// read the counter around a sequence of calls to prove that, e.g.,
+/// `validate_route` by `route_id` did not search again.
+fn note_search() {
+    SEARCH_CALLS.with(|calls| calls.set(calls.get() + 1));
+}
+
+/// Number of search-engine invocations made by MCP tool handlers on this
+/// thread so far. Test instrumentation; not part of the protocol.
+#[doc(hidden)]
+pub fn search_calls_on_this_thread() -> u64 {
+    SEARCH_CALLS.with(std::cell::Cell::get)
+}
 
 /// The result of running a RENKIN tool, independent of wire era.
 pub struct ToolOutcome {
@@ -23,14 +43,6 @@ pub struct ToolOutcome {
 }
 
 impl ToolOutcome {
-    fn ok(text: String) -> Self {
-        ToolOutcome {
-            text,
-            structured: None,
-            is_error: false,
-        }
-    }
-
     fn ok_structured(text: String, structured: Value) -> Self {
         ToolOutcome {
             text,
@@ -39,7 +51,7 @@ impl ToolOutcome {
         }
     }
 
-    fn error(text: impl Into<String>) -> Self {
+    pub(crate) fn error(text: impl Into<String>) -> Self {
         ToolOutcome {
             text: text.into(),
             structured: None,
@@ -87,7 +99,7 @@ fn bounded_usize_arg(args: &Value, name: &str, default: usize) -> Result<usize, 
     }
 }
 
-type ToolHandler = fn(smiles: &str, args: &Value) -> ToolOutcome;
+type ToolHandler = fn(smiles: &str, args: &Value, routes: &mut RouteStore) -> ToolOutcome;
 
 const MAX_STANDARD_TIMEOUT_SECS: u64 = 3_600;
 
@@ -151,6 +163,19 @@ impl SearchBudget {
         })
     }
 
+    /// The budgets as applied, for a structured response's
+    /// `search.applied` section. Absent budgets are `null` (unlimited).
+    fn to_json(self) -> Value {
+        json!({
+            "beam_width": self.beam_width,
+            "max_expansions": self.max_expansions,
+            "max_tree_size": self.max_tree_size,
+            "max_branching": self.max_branching,
+            "exclude_target_from_stock": self.exclude_target_from_stock,
+            "timeout_secs": self.timeout_secs,
+        })
+    }
+
     /// Everything except the wall-clock budget, which is a `SearchControl`
     /// rather than a `SearchConfig` field.
     fn apply(&self, config: &mut SearchConfig) {
@@ -198,6 +223,7 @@ fn run_search(
     ),
     String,
 > {
+    note_search();
     #[cfg(not(target_arch = "wasm32"))]
     {
         let result = engine
@@ -217,10 +243,12 @@ fn run_search(
     }
 }
 
-/// Which budget, if any, ended the search -- so an agent can tell a complete
-/// answer from a truncated one and knows which knob to raise.
-fn budget_summary(stats: &search::SearchStats, termination: search::SearchTermination) -> String {
-    let mut reasons: Vec<&str> = Vec::new();
+/// Which budgets, if any, ended the search.
+fn budget_stop_reasons(
+    stats: &search::SearchStats,
+    termination: search::SearchTermination,
+) -> Vec<&'static str> {
+    let mut reasons: Vec<&'static str> = Vec::new();
     if termination == search::SearchTermination::DeadlineExceeded {
         reasons.push("timeout_secs");
     }
@@ -230,11 +258,137 @@ fn budget_summary(stats: &search::SearchStats, termination: search::SearchTermin
     if stats.tree_size_limit_reached {
         reasons.push("max_tree_size");
     }
+    reasons
+}
+
+/// Which budget, if any, ended the search -- so an agent can tell a complete
+/// answer from a truncated one and knows which knob to raise.
+fn budget_summary(stats: &search::SearchStats, termination: search::SearchTermination) -> String {
+    let reasons = budget_stop_reasons(stats, termination);
     if reasons.is_empty() {
         String::new()
     } else {
         format!("Search stopped by budget: {}\n\n", reasons.join(", "))
     }
+}
+
+// ── Structured route results (outputSchema / structuredContent) ──────────
+
+fn structured_step(index: usize, step: &search::ReactionStep) -> Value {
+    json!({
+        "index": index,
+        "target": step.target,
+        "precursors": step.precursors,
+        "rule": step.rule,
+        "template_id": step.template_id,
+        "reaction_family": step.reaction_family,
+        "step_confidence": step.step_confidence,
+    })
+}
+
+/// One route as returned in `structuredContent`. `route_id` is `null` only
+/// when the route was too large to keep in the session store.
+fn structured_route(
+    rank: usize,
+    route_id: Option<&str>,
+    route_hash: &str,
+    target: &str,
+    route: &Route,
+) -> Value {
+    json!({
+        "rank": rank,
+        "route_id": route_id,
+        "route_hash": route_hash,
+        "target": target,
+        "num_steps": route.steps.len(),
+        "target_in_stock": route.steps.is_empty(),
+        "depth": route.depth,
+        "score": route.score,
+        "route_cost": route.route_cost,
+        "confidence": route.confidence,
+        "success_probability": route.success_probability,
+        "starting_materials": route.building_blocks,
+        "steps": route
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(i, step)| structured_step(i + 1, step))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn structured_stored_route(rank: usize, stored: &StoredRoute) -> Value {
+    structured_route(
+        rank,
+        Some(&stored.route_id),
+        &stored.route_hash,
+        &stored.target,
+        &stored.route,
+    )
+}
+
+/// Stores each route in the session and returns (structured route objects,
+/// text lines naming each route's id, in the same order).
+fn store_routes<'a>(
+    store: &mut RouteStore,
+    target: &str,
+    tool: &'static str,
+    routes: impl IntoIterator<Item = (usize, &'a Route)>,
+) -> (Vec<Value>, Vec<String>) {
+    let mut structured = Vec::new();
+    let mut lines = Vec::new();
+    for (rank, route) in routes {
+        let (route_id, hash) = store.insert(target, tool, route);
+        lines.push(match &route_id {
+            Some(id) => format!("  route_id: {id}\n"),
+            None => "  route_id: (not kept: route exceeds the session store size)\n".to_string(),
+        });
+        structured.push(structured_route(
+            rank,
+            route_id.as_deref(),
+            &hash,
+            target,
+            route,
+        ));
+    }
+    (structured, lines)
+}
+
+/// The `search` section of a structured planning result: what was applied,
+/// why the search stopped, and an outcome label that separates the four
+/// cases an agent must not confuse.
+fn structured_search(
+    routes: &[Route],
+    stop_reasons: &[&str],
+    max_routes: usize,
+    nodes_expanded: u64,
+    applied: Value,
+) -> Value {
+    let outcome = if routes.iter().any(|route| route.steps.is_empty()) {
+        "target_in_stock"
+    } else if !routes.is_empty() {
+        "routes_found"
+    } else if stop_reasons.is_empty() {
+        "no_route_search_exhausted"
+    } else {
+        "no_route_budget_exhausted"
+    };
+    let stop_reason = if !stop_reasons.is_empty() {
+        "budget"
+    } else if max_routes > 0 && routes.len() >= max_routes {
+        "max_routes_reached"
+    } else {
+        "search_exhausted"
+    };
+    json!({
+        "outcome": outcome,
+        "stop_reason": stop_reason,
+        "stopped_by_budget": stop_reasons,
+        "truncated_by_budget": !stop_reasons.is_empty(),
+        "routes_returned": routes.len(),
+        "nodes_expanded": nodes_expanded,
+        "applied": applied,
+    })
 }
 
 pub struct ToolDefinition {
@@ -262,13 +416,13 @@ pub static TOOLS: &[ToolDefinition] = &[
         description: "Find retrosynthetic routes for a target molecule back to commercially available building blocks. Uses deterministic A* / AND-OR tree search with SMIRKS templates; supports standard search and opt-in progressive coverage search.",
         legacy_input_schema: legacy_schema_find_routes,
         modern_input_schema: modern_schema_find_routes,
-        modern_output_schema: None,
+        modern_output_schema: Some(output_schema_route_search),
         handler: handle_find_routes,
     },
     ToolDefinition {
         name: "validate_route",
         title: "Validate a retrosynthetic route",
-        description: "Find the best retrosynthetic route for a target molecule and validate it: check atom balance of each step (target_MW ≤ Σ precursor_MW) and report confidence/probability scores.",
+        description: "Validate one retrosynthetic route: pass a route_id from an earlier search in this session to check that exact route, or a smiles to search and check the top route. Runs structural checks (SMILES parse, root matches target, step connectivity, per-step atom balance, starting materials in stock) and lists what it does not evaluate.",
         legacy_input_schema: legacy_schema_validate_route,
         modern_input_schema: modern_schema_validate_route,
         modern_output_schema: Some(output_schema_validate_route),
@@ -277,10 +431,10 @@ pub static TOOLS: &[ToolDefinition] = &[
     ToolDefinition {
         name: "explain_route",
         title: "Explain a retrosynthetic route",
-        description: "Find retrosynthetic routes for a target and return a human-readable explanation of the top route(s): strengths, weaknesses, and per-step details derived from confidence, success_probability, atom_economy, and reaction_family.",
+        description: "Explain retrosynthetic routes: pass a route_id from an earlier search in this session to explain that exact route, or a smiles to search and explain the top route(s). Covers strengths, weaknesses, and per-step details derived from confidence, success_probability, atom_economy, and reaction_family.",
         legacy_input_schema: legacy_schema_explain_route,
         modern_input_schema: modern_schema_explain_route,
-        modern_output_schema: None,
+        modern_output_schema: Some(output_schema_explain_route),
         handler: handle_explain_route,
     },
     ToolDefinition {
@@ -289,7 +443,7 @@ pub static TOOLS: &[ToolDefinition] = &[
         description: "Find retrosynthetic routes for a target and return the Pareto-optimal subset across multiple objectives (route_cost, success_probability, steps, etc.). Each Pareto route is non-dominated — no other route is better on all objectives simultaneously.",
         legacy_input_schema: legacy_schema_find_pareto_routes,
         modern_input_schema: modern_schema_find_pareto_routes,
-        modern_output_schema: None,
+        modern_output_schema: Some(output_schema_route_search),
         handler: handle_find_pareto_routes,
     },
     ToolDefinition {
@@ -298,7 +452,7 @@ pub static TOOLS: &[ToolDefinition] = &[
         description: "Find retrosynthetic routes applying explicit constraints over elements, building blocks, route cost, step count, confidence, success probability, and required, avoided, or preferred reaction families. Designed for LLM-driven synthesis planning (Project Ariadne style).",
         legacy_input_schema: legacy_schema_plan_with_constraints,
         modern_input_schema: modern_schema_plan_with_constraints,
-        modern_output_schema: None,
+        modern_output_schema: Some(output_schema_route_search),
         handler: handle_plan_with_constraints,
     },
     ToolDefinition {
@@ -383,7 +537,7 @@ pub fn capability_contract() -> Value {
 /// Legacy 2024-11-05 `tools/call` dispatch. The wire result shape remains
 /// legacy-compatible, while malformed calls retain RENKIN's v1.0 fail-closed
 /// contract: unknown tools and arguments are rejected before search.
-pub fn dispatch_legacy(msg_params: &Value) -> ToolOutcome {
+pub fn dispatch_legacy(msg_params: &Value, store: &mut RouteStore) -> ToolOutcome {
     let Some(params) = msg_params.as_object() else {
         return ToolOutcome::error("tools/call params must be an object");
     };
@@ -399,9 +553,11 @@ pub fn dispatch_legacy(msg_params: &Value) -> ToolOutcome {
     }
     let smiles = match args["smiles"].as_str() {
         Some(s) => s,
+        // validate_route / explain_route take a route_id instead.
+        None if args.get("route_id").is_some() => "",
         None => return ToolOutcome::error("missing required argument: smiles"),
     };
-    (definition.handler)(smiles, args)
+    (definition.handler)(smiles, args, store)
 }
 
 /// Minimal JSON Schema 2020-12 subset check covering exactly the vocabulary
@@ -480,7 +636,7 @@ fn search_engine() -> &'static SearchEngine {
     })
 }
 
-fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
+fn handle_find_routes(smiles: &str, args: &Value, store: &mut RouteStore) -> ToolOutcome {
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
         Err(error) => return ToolOutcome::error(error),
@@ -559,7 +715,8 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
     #[cfg(target_arch = "wasm32")]
     let _ = coverage_path;
 
-    let (routes, stats, coverage_summary) = if search_mode == "coverage" {
+    note_search();
+    let (routes, stats, coverage_summary, stop_reasons) = if search_mode == "coverage" {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let coverage_rules = match coverage_mode::load_coverage_rules(coverage_path) {
@@ -590,7 +747,12 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
                     .unwrap_or_else(|| "not_run".to_string()),
                 result.total_elapsed_ms,
             );
-            (result.routes, result.stats, Some(summary))
+            let stop_reasons = if result.stage1_timeout || result.stage2_timeout {
+                vec!["coverage_timeout_secs"]
+            } else {
+                Vec::new()
+            };
+            (result.routes, result.stats, Some(summary), stop_reasons)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -611,7 +773,8 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
                     };
                     let summary = budget_summary(&result.stats, result.termination);
                     let summary = (!summary.is_empty()).then_some(summary);
-                    (result.routes, result.stats, summary)
+                    let reasons = budget_stop_reasons(&result.stats, result.termination);
+                    (result.routes, result.stats, summary, reasons)
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -620,16 +783,29 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
                 }
             }
             None => {
+                // Counted once above, before the mode branch.
                 let result = match engine.find_routes(smiles, &config) {
                     Ok(r) => r,
                     Err(e) => return ToolOutcome::error(format!("search error: {e}")),
                 };
                 let summary = budget_summary(&result.1, search::SearchTermination::Completed);
-                (result.0, result.1, (!summary.is_empty()).then_some(summary))
+                let reasons = budget_stop_reasons(&result.1, search::SearchTermination::Completed);
+                (
+                    result.0,
+                    result.1,
+                    (!summary.is_empty()).then_some(summary),
+                    reasons,
+                )
             }
         }
     };
 
+    let (structured_routes, id_lines) = store_routes(
+        store,
+        smiles,
+        "find_routes",
+        routes.iter().enumerate().map(|(i, r)| (i + 1, r)),
+    );
     let mut text = coverage_summary.unwrap_or_default();
     text.push_str(&format!(
         "Target: {smiles}\nRoutes found: {}\n\n",
@@ -643,12 +819,28 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
     } else {
         for (i, route) in routes.iter().enumerate() {
             text.push_str(&format_route_tree(route, smiles, i + 1));
+            text.push_str(&id_lines[i]);
             text.push_str(&format!(
                 "  Building blocks: {}\n\n",
                 route.building_blocks.join(", ")
             ));
         }
     }
+    let mut applied = budget.to_json();
+    applied["depth"] = json!(depth);
+    applied["max_routes"] = json!(max_routes);
+    applied["search_mode"] = json!(search_mode);
+    applied["avoid_elements"] = json!(avoid);
+    applied["require_elements"] = json!(require);
+    if search_mode == "coverage" {
+        applied["coverage_templates"] = json!(coverage_path);
+        applied["coverage_timeout_secs"] = json!(coverage_timeout.map(|d| d.as_secs()));
+    }
+    let structured = json!({
+        "target": smiles,
+        "routes": structured_routes,
+        "search": structured_search(&routes, &stop_reasons, max_routes, stats.nodes_expanded, applied),
+    });
     if let Some(limit) = candidate_trace_limit {
         text.push_str(&format!(
             "\nCandidate trace ({} records, limit={}):\n",
@@ -671,10 +863,66 @@ fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
             ));
         }
     }
-    ToolOutcome::ok(text)
+    ToolOutcome::ok_structured(text, structured)
 }
 
-fn handle_explain_route(smiles: &str, args: &Value) -> ToolOutcome {
+/// Resolves the `route_id` argument of `validate_route` / `explain_route`.
+/// `Ok(None)` means the caller passed `smiles` instead (search mode).
+fn resolve_route_id(
+    smiles: &str,
+    args: &Value,
+    store: &RouteStore,
+) -> Result<Option<StoredRoute>, ToolOutcome> {
+    let route_id = args.get("route_id").and_then(Value::as_str);
+    let smiles = Some(smiles).filter(|s| !s.is_empty());
+    match (route_id, smiles) {
+        (Some(_), Some(_)) => Err(ToolOutcome::error(
+            "pass either smiles (search, then use the top route) or route_id (a route returned earlier in this session), not both",
+        )),
+        (None, None) => Err(ToolOutcome::error(
+            "missing required argument: smiles or route_id",
+        )),
+        (None, Some(_)) => Ok(None),
+        (Some(id), None) => {
+            for search_only in ["depth", "max_routes"] {
+                if args.get(search_only).is_some() {
+                    return Err(ToolOutcome::error(format!(
+                        "{search_only} applies only with smiles; a route_id names an already-found route"
+                    )));
+                }
+            }
+            match store.get(id) {
+                Lookup::Found(stored) => Ok(Some(stored.clone())),
+                Lookup::Expired => Err(ToolOutcome::error(format!(
+                    "route_id expired: {id} was evicted (this session keeps at most {} routes / {} bytes); run the search again",
+                    store.max_routes(),
+                    store.max_bytes()
+                ))),
+                Lookup::Unknown => Err(ToolOutcome::error(format!(
+                    "unknown route_id: {id} (route ids are valid only in the MCP session that returned them)"
+                ))),
+            }
+        }
+    }
+}
+
+fn handle_explain_route(smiles: &str, args: &Value, store: &mut RouteStore) -> ToolOutcome {
+    let selected = match resolve_route_id(smiles, args, store) {
+        Ok(selected) => selected,
+        Err(error) => return error,
+    };
+    if let Some(stored) = selected {
+        let text = explain_route(&stored.route, &stored.target, 1);
+        let mut route = structured_stored_route(1, &stored);
+        route["explanation"] = json!(text);
+        return ToolOutcome::ok_structured(
+            format!(
+                "route_id: {}\nroute_hash: {}\n\n{text}",
+                stored.route_id, stored.route_hash
+            ),
+            json!({"target": stored.target, "source": "route_id", "routes": [route]}),
+        );
+    }
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
         Err(error) => return ToolOutcome::error(error),
@@ -689,19 +937,34 @@ fn handle_explain_route(smiles: &str, args: &Value) -> ToolOutcome {
         max_routes,
         ..Default::default()
     };
+    note_search();
     let (routes, _) = match engine.find_routes(smiles, &config) {
         Ok(r) => r,
         Err(e) => return ToolOutcome::error(format!("search error: {e}")),
     };
     if routes.is_empty() {
-        return ToolOutcome::ok(format!("No routes found for {smiles}."));
+        return ToolOutcome::ok_structured(
+            format!("No routes found for {smiles}."),
+            json!({"target": smiles, "source": "search", "routes": []}),
+        );
     }
-    let text: String = routes
-        .iter()
-        .enumerate()
-        .map(|(i, r)| explain_route(r, smiles, i + 1))
-        .collect();
-    ToolOutcome::ok(text)
+    let (mut structured_routes, id_lines) = store_routes(
+        store,
+        smiles,
+        "explain_route",
+        routes.iter().enumerate().map(|(i, r)| (i + 1, r)),
+    );
+    let mut text = String::new();
+    for (i, r) in routes.iter().enumerate() {
+        let explanation = explain_route(r, smiles, i + 1);
+        structured_routes[i]["explanation"] = json!(explanation);
+        text.push_str(&id_lines[i]);
+        text.push_str(&explanation);
+    }
+    ToolOutcome::ok_structured(
+        text,
+        json!({"target": smiles, "source": "search", "routes": structured_routes}),
+    )
 }
 
 fn comma_list(args: &Value, key: &str) -> Vec<String> {
@@ -718,7 +981,7 @@ fn comma_list(args: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
+fn handle_plan_with_constraints(smiles: &str, args: &Value, store: &mut RouteStore) -> ToolOutcome {
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
         Err(error) => return ToolOutcome::error(error),
@@ -757,15 +1020,32 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     // of stopping at `max_routes` unconstrained routes and then discarding
     // the ones that do not qualify -- which silently dropped eligible routes
     // that lay just outside the unconstrained budget.
+    let avoid_bbs = comma_list(args, "avoid_building_blocks");
+    let require_bbs = comma_list(args, "require_building_blocks");
+    let require_fams = comma_list(args, "require_reaction_families");
+    let avoid_fams = comma_list(args, "avoid_reaction_families");
+    let applied_constraints = json!({
+        "max_steps": max_steps,
+        "max_route_cost": max_route_cost,
+        "min_confidence": min_confidence,
+        "min_success_probability": min_success_prob,
+        "avoid_building_blocks": avoid_bbs,
+        "require_building_blocks": require_bbs,
+        "require_reaction_families": require_fams,
+        "avoid_reaction_families": avoid_fams,
+        "prefer_reaction_families": prefer_fams,
+        "avoid_elements": avoid,
+        "require_elements": require,
+    });
     let route_constraints = crate::constraints::RouteConstraints {
         max_steps,
         max_route_cost,
         min_confidence,
         min_success_probability: min_success_prob,
-        avoid_building_blocks: comma_list(args, "avoid_building_blocks"),
-        require_building_blocks: comma_list(args, "require_building_blocks"),
-        require_reaction_families: comma_list(args, "require_reaction_families"),
-        avoid_reaction_families: comma_list(args, "avoid_reaction_families"),
+        avoid_building_blocks: avoid_bbs,
+        require_building_blocks: require_bbs,
+        require_reaction_families: require_fams,
+        avoid_reaction_families: avoid_fams,
         forbidden_elements: 0,
         required_elements: 0,
     };
@@ -804,6 +1084,38 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     }
 
     let budget_note = budget_summary(&stats, termination);
+    let stop_reasons = budget_stop_reasons(&stats, termination);
+    let (structured_routes, id_lines) = store_routes(
+        store,
+        smiles,
+        "plan_with_constraints",
+        routes.iter().enumerate().map(|(i, r)| (i + 1, r)),
+    );
+    let mut applied = budget.to_json();
+    applied["depth"] = json!(depth);
+    applied["max_routes"] = json!(max_routes);
+    applied["constraints"] = applied_constraints;
+    let mut search_json = structured_search(
+        &routes,
+        &stop_reasons,
+        max_routes,
+        stats.nodes_expanded,
+        applied,
+    );
+    search_json["constraint_rejections"] = json!({
+        "rejected": stats.route_constraints.rejected,
+        "by_clause": stats
+            .route_constraints
+            .by_clause
+            .iter()
+            .map(|(clause, count)| (clause.to_string(), json!(count)))
+            .collect::<serde_json::Map<String, Value>>(),
+    });
+    let structured = json!({
+        "target": smiles,
+        "routes": structured_routes,
+        "search": search_json,
+    });
     if routes.is_empty() {
         let rejected = stats.route_constraints.rejected;
         if rejected > 0 {
@@ -814,15 +1126,19 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
                 .map(|(clause, count)| format!("{clause}={count}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            return ToolOutcome::ok(format!(
-                "{budget_note}No routes found for {smiles} matching the given constraints. \
-                 {rejected} complete route(s) were found and rejected by the \
-                 constraints ({clauses}); the search was not cut short by them."
-            ));
+            return ToolOutcome::ok_structured(
+                format!(
+                    "{budget_note}No routes found for {smiles} matching the given constraints. \
+                     {rejected} complete route(s) were found and rejected by the \
+                     constraints ({clauses}); the search was not cut short by them."
+                ),
+                structured,
+            );
         }
-        return ToolOutcome::ok(format!(
-            "{budget_note}No routes found for {smiles} matching the given constraints."
-        ));
+        return ToolOutcome::ok_structured(
+            format!("{budget_note}No routes found for {smiles} matching the given constraints."),
+            structured,
+        );
     }
     let mut text = format!(
         "{budget_note}Target: {smiles}\nRoutes after constraints: {}\n\n",
@@ -830,6 +1146,7 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
     );
     for (i, route) in routes.iter().enumerate() {
         text.push_str(&format_route_tree(route, smiles, i + 1));
+        text.push_str(&id_lines[i]);
         text.push_str(&format!(
             "  confidence={:.2}  success_P={:.2}  cost={:.2}  BBs: {}\n\n",
             route.confidence,
@@ -844,10 +1161,10 @@ fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
             stats.route_constraints.rejected
         ));
     }
-    ToolOutcome::ok(text)
+    ToolOutcome::ok_structured(text, structured)
 }
 
-fn handle_find_pareto_routes(smiles: &str, args: &Value) -> ToolOutcome {
+fn handle_find_pareto_routes(smiles: &str, args: &Value, store: &mut RouteStore) -> ToolOutcome {
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
         Err(error) => return ToolOutcome::error(error),
@@ -877,14 +1194,40 @@ fn handle_find_pareto_routes(smiles: &str, args: &Value) -> ToolOutcome {
         Err(error) => return ToolOutcome::error(error),
     };
     let budget_note = budget_summary(&stats, termination);
+    let stop_reasons = budget_stop_reasons(&stats, termination);
+    let mut applied = budget.to_json();
+    applied["depth"] = json!(depth);
+    applied["max_routes"] = json!(max_routes);
+    applied["objectives"] = json!(obj_spec);
+    let mut search_json = structured_search(
+        &routes,
+        &stop_reasons,
+        max_routes,
+        stats.nodes_expanded,
+        applied,
+    );
     if routes.is_empty() {
-        return ToolOutcome::ok(format!("{budget_note}No routes found for {smiles}."));
+        search_json["pareto_front_size"] = json!(0);
+        return ToolOutcome::ok_structured(
+            format!("{budget_note}No routes found for {smiles}."),
+            json!({"target": smiles, "routes": [], "search": search_json}),
+        );
     }
 
     // ponytail: duplicated from main.rs — lift to lib if a 3rd caller appears.
     let objs = mcp_parse_objectives(obj_spec);
     let front = mcp_pareto_front(&routes, &objs);
+    search_json["pareto_front_size"] = json!(front.len());
 
+    let (mut structured_routes, id_lines) = store_routes(
+        store,
+        smiles,
+        "find_pareto_routes",
+        front
+            .iter()
+            .enumerate()
+            .map(|(rank, &idx)| (rank + 1, &routes[idx])),
+    );
     let mut text = format!(
         "{budget_note}Target: {smiles}\nSearched: {} routes  Pareto front: {} routes\nObjectives: {}\n\n",
         routes.len(),
@@ -894,15 +1237,21 @@ fn handle_find_pareto_routes(smiles: &str, args: &Value) -> ToolOutcome {
     for (rank, &idx) in front.iter().enumerate() {
         let r = &routes[idx];
         let label = mcp_tradeoff_label(idx, &front, &routes, &objs);
+        structured_routes[rank]["overall_rank"] = json!(idx + 1);
+        structured_routes[rank]["tradeoff"] = json!(label);
         text.push_str(&format!(
-            "Route {} (#{} overall){}\n  cost={:.2}  success_P={:.2}  steps={}  confidence={:.2}\n  BBs: {}\n\n",
+            "Route {} (#{} overall){}\n  cost={:.2}  success_P={:.2}  steps={}  confidence={:.2}\n  BBs: {}\n{}\n",
             rank + 1, idx + 1,
             label.map(|l| format!("  [{l}]")).unwrap_or_default(),
             r.route_cost, r.success_probability, r.steps.len(), r.confidence,
-            r.building_blocks.join(", ")
+            r.building_blocks.join(", "),
+            id_lines[rank],
         ));
     }
-    ToolOutcome::ok(text)
+    ToolOutcome::ok_structured(
+        text,
+        json!({"target": smiles, "routes": structured_routes, "search": search_json}),
+    )
 }
 
 // Pareto helpers (duplicated from main.rs — see ponytail comment above)
@@ -1047,48 +1396,99 @@ fn mcp_tradeoff_label(
     }
 }
 
-fn handle_validate_route(smiles: &str, args: &Value) -> ToolOutcome {
-    let depth = match bounded_u32_arg(args, "depth", 5) {
-        Ok(value) => value,
-        Err(error) => return ToolOutcome::error(error),
-    };
-    let engine = search_engine();
-    let config = SearchConfig {
-        max_depth: depth,
-        max_routes: 1,
-        ..Default::default()
+/// What `validate_route` does *not* judge, listed in every result so an
+/// agent never reads a structural PASS as experimental feasibility.
+const VALIDATION_NOT_EVALUATED: &[&str] = &[
+    "forward_reaction_feasibility",
+    "reaction_conditions",
+    "regio_and_stereo_selectivity",
+    "yield",
+    "safety_and_hazards",
+    "price_and_lead_time",
+];
+
+fn canonical_or_none(smiles: &str) -> Option<String> {
+    chem_env::mol_from_smiles(smiles)
+        .ok()
+        .map(|mol| chem_env::to_canonical(&mol))
+}
+
+/// Structural checks on one concrete route. Every check listed here is
+/// actually run; anything else is in [`VALIDATION_NOT_EVALUATED`].
+fn validate_concrete_route(
+    target: &str,
+    route: &Route,
+    env: &chem_env::ChemEnv,
+) -> (String, Value) {
+    let mut checks: Vec<Value> = Vec::new();
+    let mut check = |name: &str, passed: bool, detail: String| {
+        checks.push(json!({"name": name, "passed": passed, "detail": detail}));
+        passed
     };
 
-    let (routes, _) = match engine.find_routes(smiles, &config) {
-        Ok(r) => r,
-        Err(e) => return ToolOutcome::error(format!("search error: {e}")),
-    };
-
-    if routes.is_empty() {
-        return ToolOutcome::ok_structured(
-            format!("No routes found for {smiles}."),
-            json!({"routes_found": 0}),
-        );
-    }
-    let route = &routes[0];
-    let mut text = format!(
-        "Target: {smiles}\nValidating best route ({} step(s)):\n\n",
-        route.steps.len()
+    let unparseable: Vec<&str> = route
+        .steps
+        .iter()
+        .flat_map(|step| {
+            std::iter::once(step.target.as_str()).chain(step.precursors.iter().map(String::as_str))
+        })
+        .chain(std::iter::once(target))
+        .filter(|smiles| canonical_or_none(smiles).is_none())
+        .collect();
+    let parse_ok = check(
+        "smiles_parse",
+        unparseable.is_empty(),
+        if unparseable.is_empty() {
+            "every step SMILES parses".to_string()
+        } else {
+            format!("unparseable: {}", unparseable.join(", "))
+        },
     );
-    let mut all_ok = true;
+
+    let target_canon = canonical_or_none(target);
+    let root_ok = match route.steps.first() {
+        None => true,
+        Some(root) => target_canon.is_some() && canonical_or_none(&root.target) == target_canon,
+    };
+    check(
+        "root_matches_target",
+        root_ok,
+        if root_ok {
+            "the first step makes the requested target".to_string()
+        } else {
+            "the first step's product is not the requested target".to_string()
+        },
+    );
+
+    // Every non-root step must make a precursor of an earlier step.
+    let mut dangling = Vec::new();
+    for (i, step) in route.steps.iter().enumerate().skip(1) {
+        let made = canonical_or_none(&step.target);
+        let used = route.steps[..i].iter().any(|earlier| {
+            earlier
+                .precursors
+                .iter()
+                .any(|p| made.is_some() && canonical_or_none(p) == made)
+        });
+        if !used {
+            dangling.push(format!("step {}", i + 1));
+        }
+    }
+    check(
+        "step_connectivity",
+        dangling.is_empty(),
+        if dangling.is_empty() {
+            "every intermediate is consumed by an earlier step".to_string()
+        } else {
+            format!("not consumed by any earlier step: {}", dangling.join(", "))
+        },
+    );
+
     let mut steps_json = Vec::with_capacity(route.steps.len());
+    let mut all_balanced = true;
     for (i, step) in route.steps.iter().enumerate() {
         let ok = step_balanced(&step.target, &step.precursors);
-        if !ok {
-            all_ok = false;
-        }
-        text.push_str(&format!(
-            "Step {}: {} → [{}]  atom_balance={}\n",
-            i + 1,
-            step.target,
-            step.precursors.join(", "),
-            if ok { "✓" } else { "✗ FAIL" },
-        ));
+        all_balanced &= ok;
         steps_json.push(json!({
             "step": i + 1,
             "target": step.target,
@@ -1096,26 +1496,142 @@ fn handle_validate_route(smiles: &str, args: &Value) -> ToolOutcome {
             "atom_balanced": ok,
         }));
     }
-    text.push_str(&format!(
-        "\nOverall: {}  confidence={:.2}  success_probability={:.2}",
-        if all_ok {
-            "PASS ✓"
+    check(
+        "atom_balance",
+        all_balanced,
+        "per step: product molecular weight <= sum of precursor molecular weights".to_string(),
+    );
+
+    let leaves: Vec<&str> = if route.steps.is_empty() {
+        vec![target]
+    } else {
+        route.building_blocks.iter().map(String::as_str).collect()
+    };
+    let not_in_stock: Vec<&str> = leaves
+        .iter()
+        .copied()
+        .filter(|smiles| {
+            !chem_env::mol_from_smiles(smiles).is_ok_and(|mol| env.is_building_block(&mol))
+        })
+        .collect();
+    check(
+        "starting_materials_in_stock",
+        not_in_stock.is_empty(),
+        if not_in_stock.is_empty() {
+            format!(
+                "all {} starting material(s) are in the loaded stock",
+                leaves.len()
+            )
         } else {
-            "FAIL ✗ (atom imbalance detected)"
+            format!("not in the loaded stock: {}", not_in_stock.join(", "))
+        },
+    );
+
+    let passed = parse_ok && checks.iter().all(|c| c["passed"] == true);
+    let mut text = format!(
+        "Target: {target}\nValidating route ({} step(s)):\n\n",
+        route.steps.len()
+    );
+    for step in &steps_json {
+        text.push_str(&format!(
+            "Step {}: {} → [{}]  atom_balance={}\n",
+            step["step"],
+            step["target"].as_str().unwrap_or_default(),
+            step["precursors"]
+                .as_array()
+                .map(|p| p
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "))
+                .unwrap_or_default(),
+            if step["atom_balanced"] == true {
+                "✓"
+            } else {
+                "✗ FAIL"
+            },
+        ));
+    }
+    text.push_str("\nChecks performed:\n");
+    for c in &checks {
+        text.push_str(&format!(
+            "  {} {}: {}\n",
+            if c["passed"] == true { "✓" } else { "✗" },
+            c["name"].as_str().unwrap_or_default(),
+            c["detail"].as_str().unwrap_or_default()
+        ));
+    }
+    text.push_str(&format!(
+        "Not evaluated: {}\n\nOverall: {}  confidence={:.2}  success_probability={:.2}",
+        VALIDATION_NOT_EVALUATED.join(", "),
+        if passed {
+            "PASS ✓ (structural checks only)"
+        } else {
+            "FAIL ✗"
         },
         route.confidence,
         route.success_probability,
     ));
-    ToolOutcome::ok_structured(
-        text,
-        json!({
-            "routes_found": routes.len(),
-            "all_atom_balanced": all_ok,
-            "confidence": route.confidence,
-            "success_probability": route.success_probability,
-            "steps": steps_json,
-        }),
-    )
+    let structured = json!({
+        "verdict": if passed { "pass" } else { "fail" },
+        "all_atom_balanced": all_balanced,
+        "confidence": route.confidence,
+        "success_probability": route.success_probability,
+        "steps": steps_json,
+        "checks": checks,
+        "checks_performed": checks.iter().map(|c| c["name"].clone()).collect::<Vec<_>>(),
+        "not_evaluated": VALIDATION_NOT_EVALUATED,
+    });
+    (text, structured)
+}
+
+fn handle_validate_route(smiles: &str, args: &Value, store: &mut RouteStore) -> ToolOutcome {
+    let selected = match resolve_route_id(smiles, args, store) {
+        Ok(selected) => selected,
+        Err(error) => return error,
+    };
+    let engine = search_engine();
+    if let Some(stored) = selected {
+        let (text, mut structured) =
+            validate_concrete_route(&stored.target, &stored.route, engine.env());
+        structured["routes_found"] = json!(1);
+        structured["source"] = json!("route_id");
+        structured["route"] = structured_stored_route(1, &stored);
+        return ToolOutcome::ok_structured(
+            format!(
+                "route_id: {}\nroute_hash: {}\n{text}",
+                stored.route_id, stored.route_hash
+            ),
+            structured,
+        );
+    }
+    let depth = match bounded_u32_arg(args, "depth", 5) {
+        Ok(value) => value,
+        Err(error) => return ToolOutcome::error(error),
+    };
+    let config = SearchConfig {
+        max_depth: depth,
+        max_routes: 1,
+        ..Default::default()
+    };
+    note_search();
+    let (routes, _) = match engine.find_routes(smiles, &config) {
+        Ok(r) => r,
+        Err(e) => return ToolOutcome::error(format!("search error: {e}")),
+    };
+    let Some(route) = routes.first() else {
+        return ToolOutcome::ok_structured(
+            format!("No routes found for {smiles}."),
+            json!({"routes_found": 0, "source": "search"}),
+        );
+    };
+    let (structured_routes, id_lines) =
+        store_routes(store, smiles, "validate_route", std::iter::once((1, route)));
+    let (text, mut structured) = validate_concrete_route(smiles, route, engine.env());
+    structured["routes_found"] = json!(routes.len());
+    structured["source"] = json!("search");
+    structured["route"] = structured_routes[0].clone();
+    ToolOutcome::ok_structured(format!("{}{text}", id_lines[0]), structured)
 }
 
 fn route_diversity(routes: &[Route]) -> f64 {
@@ -1149,7 +1665,7 @@ fn route_diversity(routes: &[Route]) -> f64 {
     1.0 - (total_sim / count as f64)
 }
 
-fn handle_estimate_diversity(smiles: &str, args: &Value) -> ToolOutcome {
+fn handle_estimate_diversity(smiles: &str, args: &Value, _store: &mut RouteStore) -> ToolOutcome {
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
         Err(error) => return ToolOutcome::error(error),
@@ -1165,6 +1681,7 @@ fn handle_estimate_diversity(smiles: &str, args: &Value) -> ToolOutcome {
         ..Default::default()
     };
 
+    note_search();
     let (routes, _) = match engine.find_routes(smiles, &config) {
         Ok(r) => r,
         Err(e) => return ToolOutcome::error(format!("search error: {e}")),
@@ -1212,7 +1729,7 @@ fn handle_estimate_diversity(smiles: &str, args: &Value) -> ToolOutcome {
     )
 }
 
-fn handle_diagnose_failure(smiles: &str, args: &Value) -> ToolOutcome {
+fn handle_diagnose_failure(smiles: &str, args: &Value, _store: &mut RouteStore) -> ToolOutcome {
     let depth = match bounded_u32_arg(args, "depth", 5) {
         Ok(value) => value,
         Err(error) => return ToolOutcome::error(error),
@@ -1223,6 +1740,7 @@ fn handle_diagnose_failure(smiles: &str, args: &Value) -> ToolOutcome {
         max_routes: 1,
         ..Default::default()
     };
+    note_search();
     let (routes, stats) = match engine.find_routes(smiles, &config) {
         Ok(r) => r,
         Err(e) => return ToolOutcome::error(format!("search error: {e}")),
@@ -1329,10 +1847,11 @@ fn legacy_schema_validate_route() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "smiles": {"type": "string", "description": "Target molecule SMILES"},
-            "depth": {"type": "integer", "description": "Max search depth (default: 5)"}
+            "smiles": {"type": "string", "description": "Target molecule SMILES (searches, then validates the top route)"},
+            "depth": {"type": "integer", "description": "Max search depth (default: 5)"},
+            "route_id": {"type": "string", "description": "A route_id returned earlier in this session by find_routes, plan_with_constraints, find_pareto_routes, validate_route or explain_route. Works on that exact route without searching again; use instead of smiles."}
         },
-        "required": ["smiles"]
+        "oneOf": [{"required": ["smiles"]}, {"required": ["route_id"]}]
     })
 }
 
@@ -1340,11 +1859,12 @@ fn legacy_schema_explain_route() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "smiles": {"type": "string", "description": "Target molecule SMILES"},
+            "smiles": {"type": "string", "description": "Target molecule SMILES (searches, then explains the top route(s))"},
             "depth": {"type": "integer", "description": "Max search depth (default: 5)"},
-            "max_routes": {"type": "integer", "description": "Routes to explain (default: 1)"}
+            "max_routes": {"type": "integer", "description": "Routes to explain (default: 1)"},
+            "route_id": {"type": "string", "description": "A route_id returned earlier in this session by find_routes, plan_with_constraints, find_pareto_routes, validate_route or explain_route. Works on that exact route without searching again; use instead of smiles."}
         },
-        "required": ["smiles"]
+        "oneOf": [{"required": ["smiles"]}, {"required": ["route_id"]}]
     })
 }
 
@@ -1468,16 +1988,109 @@ fn modern_schema_find_routes() -> Value {
     })
 }
 
+fn route_id_prop() -> Value {
+    json!({"route_id": {"type": "string", "description": "A route_id returned earlier in this session by find_routes, plan_with_constraints, find_pareto_routes, validate_route or explain_route. Works on that exact route without searching again; use instead of smiles."}})["route_id"].clone()
+}
+
 fn modern_schema_validate_route() -> Value {
     json!({
         "$schema": SCHEMA_2020_12,
         "type": "object",
         "properties": {
             "smiles": smiles_prop(),
-            "depth": depth_prop(5)
+            "depth": depth_prop(5),
+            "route_id": route_id_prop()
         },
-        "required": ["smiles"],
+        "oneOf": [{"required": ["smiles"]}, {"required": ["route_id"]}],
         "additionalProperties": false
+    })
+}
+
+fn route_object_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "rank": {"type": "integer", "description": "1-based position in this response"},
+            "route_id": {"type": ["string", "null"], "description": "Session-scoped id for validate_route / explain_route; null only if the route exceeded the session store size"},
+            "route_hash": {"type": "string", "description": "sha256 over the route's canonical JSON; identical wherever this route is returned"},
+            "target": {"type": "string"},
+            "num_steps": {"type": "integer"},
+            "target_in_stock": {"type": "boolean", "description": "true for the zero-step route: the target itself is a stock building block"},
+            "depth": {"type": "integer"},
+            "score": {"type": "number"},
+            "route_cost": {"type": "number"},
+            "confidence": {"type": "number"},
+            "success_probability": {"type": "number"},
+            "starting_materials": {"type": "array", "items": {"type": "string"}},
+            "steps": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "index": {"type": "integer"},
+                        "target": {"type": "string"},
+                        "precursors": {"type": "array", "items": {"type": "string"}},
+                        "rule": {"type": "string"},
+                        "template_id": {"type": "string"},
+                        "reaction_family": {"type": ["string", "null"]},
+                        "step_confidence": {"type": "number"}
+                    },
+                    "required": ["index", "target", "precursors", "template_id"]
+                }
+            }
+        },
+        "required": ["rank", "route_id", "route_hash", "target", "num_steps", "target_in_stock", "starting_materials", "steps"]
+    })
+}
+
+fn search_section_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "outcome": {
+                "type": "string",
+                "enum": ["target_in_stock", "routes_found", "no_route_search_exhausted", "no_route_budget_exhausted"],
+                "description": "target_in_stock: a zero-step route is included. no_route_search_exhausted: the search finished without a route. no_route_budget_exhausted: a budget stopped it first."
+            },
+            "stop_reason": {"type": "string", "enum": ["budget", "max_routes_reached", "search_exhausted"]},
+            "stopped_by_budget": {"type": "array", "items": {"type": "string"}, "description": "Which budgets ended the search (timeout_secs, max_expansions, max_tree_size, coverage_timeout_secs)"},
+            "truncated_by_budget": {"type": "boolean"},
+            "routes_returned": {"type": "integer"},
+            "nodes_expanded": {"type": "integer"},
+            "applied": {"type": "object", "description": "The search settings actually used; null budgets are unlimited"},
+            "constraint_rejections": {"type": "object"},
+            "pareto_front_size": {"type": "integer"}
+        },
+        "required": ["outcome", "stop_reason", "stopped_by_budget", "truncated_by_budget", "routes_returned", "applied"]
+    })
+}
+
+/// Shared by find_routes, plan_with_constraints and find_pareto_routes.
+fn output_schema_route_search() -> Value {
+    json!({
+        "$schema": SCHEMA_2020_12,
+        "type": "object",
+        "properties": {
+            "target": {"type": "string"},
+            "routes": {"type": "array", "items": route_object_schema()},
+            "search": search_section_schema()
+        },
+        "required": ["target", "routes", "search"]
+    })
+}
+
+fn output_schema_explain_route() -> Value {
+    let mut route = route_object_schema();
+    route["properties"]["explanation"] = json!({"type": "string"});
+    json!({
+        "$schema": SCHEMA_2020_12,
+        "type": "object",
+        "properties": {
+            "target": {"type": "string"},
+            "source": {"type": "string", "enum": ["route_id", "search"]},
+            "routes": {"type": "array", "items": route}
+        },
+        "required": ["target", "source", "routes"]
     })
 }
 
@@ -1486,10 +2099,27 @@ fn output_schema_validate_route() -> Value {
         "$schema": SCHEMA_2020_12,
         "type": "object",
         "properties": {
+            "source": {"type": "string", "enum": ["route_id", "search"]},
             "routes_found": {"type": "integer"},
+            "verdict": {"type": "string", "enum": ["pass", "fail"], "description": "Structural verdict over checks_performed only"},
+            "route": route_object_schema(),
             "all_atom_balanced": {"type": "boolean"},
             "confidence": {"type": "number"},
             "success_probability": {"type": "number"},
+            "checks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "passed": {"type": "boolean"},
+                        "detail": {"type": "string"}
+                    },
+                    "required": ["name", "passed", "detail"]
+                }
+            },
+            "checks_performed": {"type": "array", "items": {"type": "string"}},
+            "not_evaluated": {"type": "array", "items": {"type": "string"}, "description": "Aspects this tool does not judge; a pass says nothing about them"},
             "steps": {
                 "type": "array",
                 "items": {
@@ -1504,7 +2134,7 @@ fn output_schema_validate_route() -> Value {
                 }
             }
         },
-        "required": ["routes_found"]
+        "required": ["source", "routes_found"]
     })
 }
 
@@ -1515,9 +2145,10 @@ fn modern_schema_explain_route() -> Value {
         "properties": {
             "smiles": smiles_prop(),
             "depth": depth_prop(5),
-            "max_routes": max_routes_prop(1, "Routes to explain (default: 1)")
+            "max_routes": max_routes_prop(1, "Routes to explain (default: 1)"),
+            "route_id": route_id_prop()
         },
-        "required": ["smiles"],
+        "oneOf": [{"required": ["smiles"]}, {"required": ["route_id"]}],
         "additionalProperties": false
     })
 }
@@ -1634,6 +2265,20 @@ fn output_schema_diagnose_failure() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Handlers take a session route store; these tests each use a fresh one.
+    fn handle_find_routes(smiles: &str, args: &Value) -> ToolOutcome {
+        super::handle_find_routes(smiles, args, &mut RouteStore::default())
+    }
+    fn handle_plan_with_constraints(smiles: &str, args: &Value) -> ToolOutcome {
+        super::handle_plan_with_constraints(smiles, args, &mut RouteStore::default())
+    }
+    fn handle_find_pareto_routes(smiles: &str, args: &Value) -> ToolOutcome {
+        super::handle_find_pareto_routes(smiles, args, &mut RouteStore::default())
+    }
+    fn dispatch_legacy(params: &Value) -> ToolOutcome {
+        super::dispatch_legacy(params, &mut RouteStore::default())
+    }
 
     #[test]
     fn tools_list_order_is_deterministic_and_matches_legacy_transcript() {
@@ -1949,9 +2594,12 @@ mod tests {
         // routes_found is the only required field in each of the three
         // output schemas below; the "no routes found" branch must still
         // emit it (see handle_validate_route / handle_estimate_diversity).
-        for schema_fn in [
-            output_schema_validate_route,
-            output_schema_estimate_diversity,
+        for (schema_fn, expected) in [
+            (
+                output_schema_validate_route as fn() -> Value,
+                vec!["source", "routes_found"],
+            ),
+            (output_schema_estimate_diversity, vec!["routes_found"]),
         ] {
             let schema = schema_fn();
             let required: Vec<&str> = schema["required"]
@@ -1960,7 +2608,7 @@ mod tests {
                 .iter()
                 .map(|v| v.as_str().unwrap())
                 .collect();
-            assert_eq!(required, vec!["routes_found"]);
+            assert_eq!(required, expected);
         }
     }
 
@@ -1975,7 +2623,7 @@ mod tests {
             "estimate_diversity",
             "diagnose_failure",
         ] {
-            let outcome = (find(name).unwrap().handler)("CCO", &args);
+            let outcome = (find(name).unwrap().handler)("CCO", &args, &mut RouteStore::default());
             assert!(!outcome.is_error, "{name}: {}", outcome.text);
             assert!(!outcome.text.contains("No routes found"), "{name}");
             if matches!(
@@ -1999,7 +2647,7 @@ mod tests {
             "estimate_diversity",
             "diagnose_failure",
         ] {
-            let outcome = (find(name).unwrap().handler)(TARGET, &args);
+            let outcome = (find(name).unwrap().handler)(TARGET, &args, &mut RouteStore::default());
             assert!(!outcome.is_error, "{name}: {}", outcome.text);
             if name == "diagnose_failure" {
                 assert!(outcome.text.contains("Diagnosis for:"));

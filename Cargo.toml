@@ -53,6 +53,18 @@ exclude       = [
     "benchmarks/**",
 ]
 
+# cargo-binstall: fetch the prebuilt archives that the Release workflow
+# attaches to each GitHub release (Linux builds are static musl; binstall
+# falls back to them for *-linux-gnu hosts).
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ version }-{ target }.tar.gz"
+bin-dir = "{ name }-{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ version }-{ target }.zip"
+pkg-fmt = "zip"
+
 [[bin]]
 name = "renkin"
 path = "src/main.rs"

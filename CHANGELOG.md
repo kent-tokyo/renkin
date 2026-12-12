@@ -8,9 +8,69 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.17] - 2026-12-12 "MCP Route Selection"
+
+### Upgrade notes
+
+- **MCP tool results gain `structuredContent`.** Modern (2026-07-28) clients
+  and handshake clients that negotiate 2025-06-18 or later now receive
+  `outputSchema` in `tools/list` and `structuredContent` from
+  `find_routes`, `plan_with_constraints`, `find_pareto_routes`,
+  `validate_route`, and `explain_route`. Text results are kept, and now print
+  each route's `route_id`. 2024-11-05 / 2025-03-26 clients keep the
+  text-only shape.
+- **`validate_route` / `explain_route` no longer require `smiles`:** they
+  take `smiles` or a `route_id`. `validate_route` with `smiles` still
+  searches and checks the top route, and now reports more checks than atom
+  balance (see *Added*).
+- **Invalid tool arguments are a tool error, not a protocol error**, for
+  modern clients (see *Fixed*).
+- **`initialize` echoes 2025-03-26, 2025-06-18 and 2025-11-25** when a client
+  requests them, instead of always answering 2024-11-05.
+
+### Added
+
+- `renkin-mcp` answers `ping` in every connection state, negotiates the
+  `initialize` revisions 2024-11-05, 2025-03-26, 2025-06-18, and 2025-11-25
+  (echoing a supported request, otherwise the latest), and supports
+  `--version` / `--help` for host install health checks.
+- Releases attach prebuilt `renkin` + `renkin-mcp` archives with SHA-256 sums
+  for Linux (static musl, x86_64/aarch64), macOS (arm64/x86_64), and Windows
+  (x86_64), with `cargo binstall` metadata.
+- MCP route selection: `find_routes`, `plan_with_constraints`, and
+  `find_pareto_routes` declare an `outputSchema` and return
+  `structuredContent` with, per route, a session-scoped `route_id`, a
+  `route_hash`, the step list, and starting materials, plus a `search`
+  section with the applied settings, the stop reason, and an `outcome` that
+  separates "target in stock", "routes found", "no route, search exhausted",
+  and "no route, budget exhausted". `validate_route` and `explain_route` take
+  a `route_id` and work on that exact route without searching again;
+  `validate_route` lists the checks it ran and what it does not evaluate. The
+  per-session store is bounded (256 routes, 8 MiB); expired and unknown ids
+  are explicit errors. Handshake clients on 2025-06-18 or later get the
+  structured output too; 2024-11-05 / 2025-03-26 clients keep the text-only
+  shape, which now prints each `route_id`.
+- `docs/guides/mcp.md` documents the handshake (2024-11-05 to 2025-11-25) and
+  modern (`server/discover`, 2026-07-28) sessions separately; both examples
+  are executed verbatim by `tests/mcp_cli.rs`, and release binaries are
+  smoke-tested through `tools/list` and one `tools/call` for every advertised
+  revision (`scripts/mcp_release_smoke.sh`).
+- Official wheels for Linux riscv64 (manylinux_2_31), musllinux x86_64/aarch64,
+  and macOS x86_64.
+
 ### Changed
 
 - Release workflow publishes to PyPI, npm and crates.io via trusted publishing (GitHub Actions OIDC) when a trusted publisher is registered, falling back to the `PYPI_TOKEN` / `NPM_TOKEN` / `CARGO_REGISTRY_TOKEN` secrets otherwise. npm releases now carry provenance. A manual run of the Release workflow checks the registrations without publishing.
+
+### Fixed
+
+- MCP (2026-07-28): arguments that fail a tool's `inputSchema` are now a tool
+  result with `isError: true` instead of a `-32602` protocol error, matching
+  the released 2026-07-28 schema (checked against the vendored RC schema:
+  the only structural differences are in `subscriptions/listen`, which
+  RENKIN does not implement). Unknown tool names stay `-32602`.
+- A panic inside an MCP request handler now returns a `-32603` internal error
+  for that request instead of terminating the server and the client session.
 
 ## [1.0.16] - 2026-12-10 "Constraint-Aware Search and Bring-Your-Own Models"
 
@@ -42,34 +102,6 @@ versions.
   advisories (see *Changed*).
 
 ### Added
-
-- `renkin-mcp` answers `ping` in every connection state, negotiates the
-  `initialize` revisions 2024-11-05, 2025-03-26, 2025-06-18, and 2025-11-25
-  (echoing a supported request, otherwise the latest), and supports
-  `--version` / `--help` for host install health checks.
-- Releases attach prebuilt `renkin` + `renkin-mcp` archives with SHA-256 sums
-  for Linux (static musl, x86_64/aarch64), macOS (arm64/x86_64), and Windows
-  (x86_64), with `cargo binstall` metadata.
-- MCP route selection: `find_routes`, `plan_with_constraints`, and
-  `find_pareto_routes` declare an `outputSchema` and return
-  `structuredContent` with, per route, a session-scoped `route_id`, a
-  `route_hash`, the step list, and starting materials, plus a `search`
-  section with the applied settings, the stop reason, and an `outcome` that
-  separates "target in stock", "routes found", "no route, search exhausted",
-  and "no route, budget exhausted". `validate_route` and `explain_route` take
-  a `route_id` and work on that exact route without searching again;
-  `validate_route` lists the checks it ran and what it does not evaluate. The
-  per-session store is bounded (256 routes, 8 MiB); expired and unknown ids
-  are explicit errors. Handshake clients on 2025-06-18 or later get the
-  structured output too; 2024-11-05 / 2025-03-26 clients keep the text-only
-  shape, which now prints each `route_id`.
-- `docs/guides/mcp.md` documents the handshake (2024-11-05 to 2025-11-25) and
-  modern (`server/discover`, 2026-07-28) sessions separately; both examples
-  are executed verbatim by `tests/mcp_cli.rs`, and release binaries are
-  smoke-tested through `tools/list` and one `tools/call` for every advertised
-  revision (`scripts/mcp_release_smoke.sh`).
-- Official wheels for Linux riscv64 (manylinux_2_31), musllinux x86_64/aarch64,
-  and macOS x86_64.
 
 - Guidance on `--beam-width` / `beam_width`, measured rather than asserted
   (Issue #296, item 4). The unbounded default (`0` = unlimited A\*) turns out
@@ -295,14 +327,6 @@ versions.
   this Unreleased section is merged into one heading per change type.
 
 ### Fixed
-
-- MCP (2026-07-28): arguments that fail a tool's `inputSchema` are now a tool
-  result with `isError: true` instead of a `-32602` protocol error, matching
-  the released 2026-07-28 schema (checked against the vendored RC schema:
-  the only structural differences are in `subscriptions/listen`, which
-  RENKIN does not implement). Unknown tool names stay `-32602`.
-- A panic inside an MCP request handler now returns a `-32603` internal error
-  for that request instead of terminating the server and the client session.
 
 - The published crate could not be built: the ring-context sidecar the
   binary embeds (`data/ring_context_metadata_500.json`) was still listed in

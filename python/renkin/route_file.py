@@ -9,7 +9,7 @@ real-world entry point, a planner's own output file on disk:
 ``aizynthcli``'s batch output is gzip-compressed by convention
 (``--output out.json.gz``), and so is SynPlanner's ``--export_routes``
 (``results.json.gz``). The ``renkin audit-route`` CLI decompresses such a
-file transparently (``read_maybe_gzip`` in ``src/main.rs``); a Python
+file transparently (``read_maybe_gzip`` in ``src/cli/audit_route.rs``); a Python
 caller previously had to reimplement that themselves.
 
 ``audit_route_file(path, ...)`` closes exactly that gap and nothing else.
@@ -54,7 +54,7 @@ __all__ = [
 ]
 
 #: Byte ceiling applied to both the on-disk read and the decompressed
-#: result, matching ``MAX_AUDIT_INPUT_BYTES`` in ``src/main.rs`` so the
+#: result, matching ``MAX_AUDIT_INPUT_BYTES`` in ``src/cli/audit_route.rs`` so the
 #: CLI and this helper accept and reject the same files.
 MAX_AUDIT_INPUT_BYTES = 64 * 1024 * 1024
 

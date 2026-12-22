@@ -28,7 +28,7 @@
 //! `Partial` covering any not-evaluable check with no outright failure).
 //!
 //! RENKIN Bridge PR5 added the `renkin audit-route <PATH>` CLI subcommand
-//! (`src/main.rs::run_audit_route`), RENKIN-native JSON input only.
+//! (`src/cli/audit_route.rs::run_audit_route`), RENKIN-native JSON input only.
 //!
 //! RENKIN Bridge PR6 adds a real AiZynthFinder JSON adapter
 //! (`aizynthfinder` submodule, `--format aizynthfinder`/`auto` on the CLI):
@@ -38,7 +38,7 @@
 //! reporting, and alternative-disconnection suggestions.
 //!
 //! v0.28.0 "Audit Playground" extracted the multi-route report pipeline
-//! previously inlined in `src/main.rs::run_audit_route` into the
+//! previously inlined in `src/cli/audit_route.rs::run_audit_route` into the
 //! `audit_route` submodule, so both the CLI and the playground's WASM
 //! `audit_route` export (`src/wasm.rs`) call the identical
 //! [`build_audit_route_report`] rather than maintaining two copies of

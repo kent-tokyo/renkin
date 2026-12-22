@@ -108,7 +108,7 @@ fn standard_mode_route_found_output_has_no_coverage_mode_keys() {
 // Requirement: standard-mode output is exactly byte-compatible. An earlier
 // version of this test file only pinned the route-found branch's key set;
 // review confirmed (by mutation -- adding all 7 coverage-mode keys
-// unconditionally to the no-routes JSON branch in src/main.rs) that
+// unconditionally to the no-routes JSON branch in src/cli/search_cmd/render.rs) that
 // nothing in the workspace test suite would have caught a leak on this
 // branch. This test closes that gap.
 #[test]
@@ -293,7 +293,7 @@ fn bond_index_with_coverage_mode_fails_loud() {
 // combination must be rejected by flag presence *before* this process
 // ever tries to load a real sidecar file, so this test needs no real
 // ring-context fixture asset at all -- exactly the point of moving this
-// check ahead of the sidecar-loading code in src/main.rs. An earlier
+// check ahead of the sidecar-loading code in src/cli/search_cmd/. An earlier
 // version of this rejection had zero test coverage anywhere despite an
 // (empty) unit test function claiming otherwise.
 #[test]

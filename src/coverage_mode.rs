@@ -1,6 +1,6 @@
 //! Shared Stage-1/Stage-2 "coverage mode" orchestration (v0.24, Phase
 //! 41.18B), per `docs/design/coverage-mode-v0.md`. One implementation,
-//! called from both `src/main.rs` (CLI) and `src/python.rs` (PyO3) -- the
+//! called from both `src/cli/` (CLI) and `src/python.rs` (PyO3) -- the
 //! whole point of this module existing is that neither of those files
 //! duplicates staged-escalation logic.
 //!
@@ -407,7 +407,7 @@ fn stage2_outcome_to_result(
 
 /// Production entry point: both stages share the identical `config` --
 /// only `stage1_rules` vs. `coverage_rules` differs between them. This is
-/// what `src/main.rs` and `src/python.rs` both call.
+/// what `src/cli/` and `src/python.rs` both call.
 pub fn run_coverage_mode(
     target_smiles: &str,
     env: &ChemEnv,

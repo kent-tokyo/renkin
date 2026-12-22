@@ -12,7 +12,7 @@
 //! `find_routes_py` takes `reranker_model_path`/`reranker_freq_table_path`
 //! and calls straight into [`RuntimeReranker::from_paths`] below -- PyO3
 //! builds are native, so this module is available to them the same way it
-//! is to `src/main.rs`'s CLI.
+//! is to `src/cli/`.
 //!
 //! Two pieces:
 //!   - [`LightGbmModel`]: a from-scratch, pure-Rust reader/evaluator for

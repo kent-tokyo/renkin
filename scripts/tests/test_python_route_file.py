@@ -157,13 +157,13 @@ class ReadRouteTextTest(unittest.TestCase):
 
     def test_input_byte_limit_matches_the_cli(self):
         """The limit is mirrored from `MAX_AUDIT_INPUT_BYTES` in
-        `src/main.rs`; assert against that source, so a change on either
+        `src/cli/audit_route.rs`; assert against that source, so a change on either
         side fails here instead of drifting silently."""
-        main_rs = (REPO_ROOT / "src" / "main.rs").read_text(encoding="utf-8")
+        main_rs = (REPO_ROOT / "src" / "cli" / "audit_route.rs").read_text(encoding="utf-8")
         self.assertIn(
             "const MAX_AUDIT_INPUT_BYTES: u64 = 64 * 1024 * 1024;",
             main_rs,
-            "src/main.rs's audit-input ceiling changed -- update "
+            "src/cli/audit_route.rs's audit-input ceiling changed -- update "
             "python/renkin/route_file.py's MAX_AUDIT_INPUT_BYTES to match",
         )
         self.assertEqual(route_file_module.MAX_AUDIT_INPUT_BYTES, 64 * 1024 * 1024)

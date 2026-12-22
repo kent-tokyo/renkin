@@ -1030,7 +1030,7 @@ pub fn find_routes_py(
         output["search_diagnostics"] = serde_json::to_value(&stats.crowd_out)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
     }
-    // Mirrors the `renkin` CLI's exact contract (src/main.rs) -- surfaced
+    // Mirrors the `renkin` CLI's exact contract (src/cli/) -- surfaced
     // unconditionally whenever a reranker was configured, since a graceful
     // mid-run degrade (never a hard error) has no other way to be detected
     // by the caller. In coverage mode this is the sum across every stage

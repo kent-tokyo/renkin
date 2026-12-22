@@ -1,6 +1,6 @@
 """RENKIN adapter for the Issue #66 open-source planner comparison.
 
-Wraps the EXISTING, unmodified `renkin` CLI (src/main.rs) as a per-target
+Wraps the EXISTING, unmodified `renkin` CLI (src/cli/) as a per-target
 subprocess -- never the source, never modified. Deliberately uses ONLY the
 main CLI (not a second `renkin-bench` batch join): the main CLI alone gives
 route structure, route_found, route count, depth, and step count, which is

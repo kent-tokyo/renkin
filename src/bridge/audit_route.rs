@@ -1,5 +1,5 @@
 //! Tool-neutral, multi-route audit report: the shared pipeline behind both
-//! `renkin audit-route` (`src/main.rs`, native/CLI) and the playground's
+//! `renkin audit-route` (`src/cli/audit_route.rs`, native/CLI) and the playground's
 //! `audit_route` WASM export (`src/wasm.rs`, browser). Neither caller
 //! duplicates format-detection/parsing/manifest logic -- both call
 //! [`build_audit_route_report`] with whatever route-JSON text they already
@@ -10,7 +10,7 @@
 //! Deliberately excludes anything caller-specific: no filesystem access, no
 //! gzip decompression (native-only, via `flate2` -- a real AiZynthFinder
 //! `.json.gz` batch export needs it, a browser paste/upload never does), no
-//! human-readable text formatting. `src/main.rs::run_audit_route` and
+//! human-readable text formatting. `src/cli/audit_route.rs::run_audit_route` and
 //! `src/wasm.rs::audit_route` each own that on their own side.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};

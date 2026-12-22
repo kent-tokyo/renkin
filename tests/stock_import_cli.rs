@@ -3,7 +3,7 @@
 //! stdout/stderr separation, and on-disk artifacts are exercised exactly as
 //! a third-party caller would see them, not just the in-process
 //! `build_stock_doctor_report`/`stock_import_cli` logic already covered by
-//! `src/main.rs`'s own `stock_import_cli_tests`. Mirrors
+//! `src/cli/stock.rs`'s own `stock_import_cli_tests`. Mirrors
 //! `tests/audit_route_cli.rs`'s spawn-the-real-binary convention.
 
 use std::process::Command;

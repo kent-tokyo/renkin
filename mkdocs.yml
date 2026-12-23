@@ -20,6 +20,7 @@ not_in_nav: |
   validation/**
   guides/agent-execution-replay.md
   guides/forward-benchmark.md
+  guides/forward-benchmark-baseline.md
   guides/open-source-retrosynthesis-comparison.md
   guides/reranker-candidate-pools.md
   guides/staged-recovery.md

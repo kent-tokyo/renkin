@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "corpus_schema_version": 1,
+  "report_schema_version": 2,
+  "split_protocol_version": 1,
+  "train_max_bucket": 70,
+  "val_max_bucket": 85,
+  "renkin_forward_version": "0.2.0",
+  "template_source": "embedded",
+  "rules_content_sha256": "cc2d60503bfbc8b9563a4ddde861f30096efb12d4b96dca6079d46afa0101482",
+  "rules_file_sha256": null,
+  "rules_loaded": 24,
+  "corpus_sha256": "e55755fc9543019845fcd4332cf231c28efc36e7514b96ae42c646209ab7d6f5",
+  "config_sha256": "f824bc12d8078ce717f8633241b89e8614a583780a7724122f99c665eac36674",
+  "reproducibility_sha256": "fdbb66b1b04dabd10b03f9f0ea36968d85883ce0147448428cc341ebd730cb52"
+}

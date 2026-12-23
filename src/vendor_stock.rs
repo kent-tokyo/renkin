@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use chematic::chem::canonical::{CanonicalMode, canonical_smiles_mode};
 use chematic::chem::standardize::standardize;
-use chematic::inchi::{inchi, inchi_key};
+use chematic::inchi::{approximate_inchi, approximate_inchi_key};
 use chematic::smiles::parse;
 
 use crate::chem_env::{STANDARDIZE_OPTS, canonical_stock_identity_from_smiles};
@@ -182,7 +182,7 @@ fn identity_keys(smiles: &str) -> Result<IdentityKeys> {
         parent,
         stereo_ignored: canonical_smiles_mode(&standardized, CanonicalMode::NoStereo),
         tautomer: canonical_smiles_mode(&standardized, CanonicalMode::Tautomer),
-        inchi_key: inchi_key(&inchi(&standardized)),
+        inchi_key: approximate_inchi_key(&approximate_inchi(&standardized)),
     })
 }
 

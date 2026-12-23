@@ -323,7 +323,7 @@ fn comma_separated(value: &str) -> Vec<String> {
 ///     coverage_timeout_seconds (int | None): Optional positive-integer
 ///         wall-clock budget for Stage 2 only (cooperative cancellation,
 ///         not a hard real-time bound -- see ``SearchTermination::
-///         DeadlineExceeded``'s doc in ``src/search.rs``). ``0`` raises.
+///         DeadlineExceeded``'s doc in ``src/search/``). ``0`` raises.
 ///         Default: ``None`` (unlimited).
 ///     time_limit_seconds (int | None): Standard-mode wall-clock budget
 ///         (AiZynthFinder ``time_limit`` parity; cooperative, routes found

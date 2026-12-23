@@ -66,3 +66,21 @@ Extending proposal coverage is where the gain is. Candidates: forward SMIRKS for
 the graph-only rules, train-extracted forward templates through the manifest
 contract, and a leakage-safe re-run. The reranker (Phase 3) is not justified
 by this baseline: top-10 conditional is already 80–99.9%.
+
+## Miss taxonomy (extracted-template arm, dataset test rows)
+
+Of the 4,955 held-out reactions, 1,231 (24.8%) have no correct candidate. Every
+miss falls in exactly one bucket (from the harness's own `failure_reason` and
+`stereo_status`):
+
+| Bucket | Reactions | Share of misses |
+|---|---:|---:|
+| No template applies (empty pool) | 607 | 49.3% |
+| Pool present, correct product absent | 526 | 42.7% |
+| Constitution right, stereochemistry wrong | 98 | 8.0% |
+
+The stereo-only bucket is the cheapest to recover (the right graph is already
+proposed). The empty-pool bucket is bounded by the 500-template vocabulary; the
+non-empty-pool bucket needs a per-reaction look at the reaction centre, which
+this harness does not yet classify (the corpus has no reaction classes: all
+`UNK`). Those two are the Phase 2 starting points; neither is attempted here.

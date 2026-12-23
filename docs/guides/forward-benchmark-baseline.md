@@ -1,0 +1,68 @@
+---
+title: "Forward-Prediction Baseline (USPTO-50k)"
+description: "First real-corpus baseline for renkin-forward: proposal coverage versus ranking, with the embedded rules and with extracted templates."
+---
+
+# Forward-Prediction Baseline (USPTO-50k)
+
+"PR B" of [issue #61](https://github.com/kent-tokyo/renkin/issues/61): the first
+real-corpus measurement with the [benchmark harness](forward-benchmark.md).
+It answers the issue's central question — *is RENKIN limited by candidate
+proposal coverage or by ranking?* — and makes no claim beyond this one corpus.
+
+## Result
+
+**Proposal coverage is the bottleneck.** With the embedded rules, the correct
+product is in the candidate pool for only 5.0% of reactions, but when it is
+present it is ranked first 25% of the time and in the top 10 for 80%.
+
+Corpus: `bisectgroup/USPTO_50K` (revision `08a575f0`), train + test, 45,015 lines →
+44,758 reactions after dedup (257 merged), 0 invalid. Atom maps stripped; no
+reagent separation (the dataset has none). Corpus SHA-256
+`e55755fc9543019845fcd4332cf231c28efc36e7514b96ae42c646209ab7d6f5`.
+Splits use the harness's own SHA-256 group buckets.
+
+| Rule set | Rules | Coverage | Cond. top-1 | Cond. top-10 | E2E top-1 | E2E top-10 | p50 latency |
+|---|---|---|---|---|---|---|---|
+| embedded default | 24 | 5.0% | 25.4% | 79.6% | 1.3% | 4.0% | 0.7 ms |
+| file: `data/templates_extracted_500.smi`, **dataset test rows only** | 500 | 75.2% | 72.1% | 99.9% | 54.2% | 75.1% | 8.9 ms |
+
+"Cond." is conditional on the correct product being in the pool; "E2E" is
+end-to-end over all reactions. They are never conflated.
+
+## How to read the extracted-template row
+
+Those 500 templates were extracted from the dataset's own **train** split, so
+only the rows whose id starts `test:` (4,955 reactions) are held out; the 39,803
+`train:` rows are in-sample (74.4% coverage) and must not be quoted. This is the
+dataset's split, not the harness's SHA-256 split, and it did not go through the
+`train-extracted` manifest contract, so it is **not** a frozen leakage-safe
+result and is not a release claim. A formal run needs a `--template-source
+train-extracted` bundle built against the harness split.
+
+Of the embedded rules' misses, 6,344 reactions got an empty pool and 36,156 a
+non-empty pool without the right product; graph-only rules were skipped 492,338 times (rule applications) because they have no forward SMIRKS. Invalid and no-op candidate rates
+were 0 in both runs.
+
+## Reproduce
+
+```bash
+pip install rdkit pyarrow
+# download the parquet files for train/test (bisectgroup/USPTO_50K) into $D
+python3 scripts/prepare_uspto50k_forward_corpus.py $D corpus.jsonl
+cargo build --release -p renkin-forward
+renkin-forward benchmark --corpus corpus.jsonl --output-rows rows.jsonl --output-report report.json
+renkin-forward benchmark --corpus corpus.jsonl --template-source file \
+  --templates data/templates_extracted_500.smi --output-rows rows.jsonl --output-report report.json
+```
+
+Committed artifacts (aggregates only; raw rows and the corpus are not
+committed) are in `data/forward_baseline/`. Runtime: about 2 min embedded and
+7 min file-backed on 4 CPUs.
+
+## Next (Phase 2)
+
+Extending proposal coverage is where the gain is. Candidates: forward SMIRKS for
+the graph-only rules, train-extracted forward templates through the manifest
+contract, and a leakage-safe re-run. The reranker (Phase 3) is not justified
+by this baseline: top-10 conditional is already 80–99.9%.

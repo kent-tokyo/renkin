@@ -21,7 +21,7 @@ def sha256_file(path):
 
 class FeatureSchemaHashPinTests(unittest.TestCase):
     """Cross-language pin: this literal must match the one hardcoded in
-    src/candidate.rs's feature_schema_hash_is_stable_and_pinned_for_cross_language_verification.
+    src/candidate/tests.rs's feature_schema_hash_is_stable_and_pinned_for_cross_language_verification.
     If this test fails after an intentional FEATURE_NAMES_V1/FEATURE_SCHEMA_VERSION
     change, update BOTH literals together -- a mismatch here means Python and
     Rust have silently diverged on what the exported feature schema is.

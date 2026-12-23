@@ -101,7 +101,7 @@ LABELS_SCHEMA_VERSION = 1
 MANIFEST_SCHEMA_VERSION = 2
 FEATURE_SCHEMA_VERSION = 1
 
-# Mirrors `renkin::candidate::FEATURE_NAMES_V1` (src/candidate.rs) exactly --
+# Mirrors `renkin::candidate::FEATURE_NAMES_V1` (src/candidate/features.rs) exactly --
 # this script has no way to import that crate, so the schema is duplicated
 # here. `validate_manifest` cross-checks this list (and `feature_schema_hash`
 # below) against a real exported manifest, so a silent drift between the two
@@ -1647,7 +1647,7 @@ def main() -> None:
             "WARNING: manifest.proposal_mode is not 'exhaustive' -- training a reranker "
             "on a narrowed candidate set (bond_indexed/scorer_conditioned) means it never "
             "sees candidates outside that narrowing, which biases what it can learn to "
-            "rank. See src/candidate.rs's module doc.",
+            "rank. See src/candidate/mod.rs's module doc.",
             file=sys.stderr,
         )
 

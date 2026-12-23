@@ -43,7 +43,7 @@ def sha256_text(text):
 
 
 def template_id(smirks):
-    """`src/chem_env.rs`'s own scheme, which the sidecar is keyed by."""
+    """`src/chem_env/rules.rs`'s own scheme, which the sidecar is keyed by."""
     return "smirks-sha256:" + hashlib.sha256(smirks.strip().encode()).hexdigest()
 
 

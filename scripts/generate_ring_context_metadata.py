@@ -39,7 +39,7 @@ bond's (map_a, map_b) pair identified on the simplified template can be looked
 up directly against each source reaction's real, atom-mapped product SMILES.
 
 Output: a deterministic sidecar JSON keyed by `smirks-sha256:<hex>` (RENKIN's
-own `template_id_for_smirks` scheme, `src/chem_env.rs:51-55`) -- NOT by
+own `template_id_for_smirks` scheme, `template_id_for_smirks in src/chem_env/rules.rs`) -- NOT by
 `extracted_N`, since that's an unstable re-extraction-order-dependent line
 position (this repo's own audit found only 389/500 exact rank+count matches
 on reproduction; a name-keyed sidecar would silently misattribute intent).
@@ -103,7 +103,7 @@ def sha256_hex(s: str) -> str:
 
 
 def template_id_for_smirks(smirks: str) -> str:
-    """Mirrors src/chem_env.rs:51-55 exactly: sha256(smirks.trim()), lowercase hex."""
+    """Mirrors template_id_for_smirks in src/chem_env/rules.rs exactly: sha256(smirks.trim()), lowercase hex."""
     return f"smirks-sha256:{sha256_hex(smirks.strip())}"
 
 

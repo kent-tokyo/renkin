@@ -84,3 +84,38 @@ proposed). The empty-pool bucket is bounded by the 500-template vocabulary; the
 non-empty-pool bucket needs a per-reaction look at the reaction centre, which
 this harness does not yet classify (the corpus has no reaction classes: all
 `UNK`). Those two are the Phase 2 starting points; neither is attempted here.
+
+## Leakage-safe arm: templates extracted from the harness `train` split
+
+The earlier extracted-template row used templates from the dataset's own train
+split. This arm closes that gap: the first 500 templates (by frequency) were
+re-extracted with `scripts/extract_templates.py` from **only the 31,335
+reactions the harness itself assigned to `train`**, and run through the
+`--template-source train-extracted` contract (manifest with the templates
+hash, the corpus hash, split protocol 1 and `included_split: "train"`). No
+validation or test reaction influenced a template.
+
+| Split | Reactions | Coverage | Cond. top-1 | Cond. top-10 | E2E top-1 | E2E top-10 |
+|---|---:|---:|---:|---:|---:|---:|
+| val | 6,769 | 74.3% | 72.1% | 99.9% | 53.6% | 74.3% |
+| test | 6,654 | 74.0% | 72.0% | 99.9% | 53.3% | 73.9% |
+| train (in-sample, not quoted) | 31,335 | 74.2% | 72.1% | 99.9% | 53.5% | 74.1% |
+
+The same rules on the embedded 24-rule baseline give 5.3% (val) and 5.1% (test)
+coverage. Val and test match the in-sample train row to within about 0.3 points,
+so at 500 templates there is no sign of overfitting, and the dataset-split
+number above was not inflated by leakage.
+
+Reproduce with `scripts/prepare_forward_train_templates.py` (the steps are in its
+docstring). The 500 templates, their manifest and the report are committed in
+`data/forward_baseline/uspto50k_train500_*`. Latency is p50 12.8 ms, p95 16.6 ms
+(single thread, three runs in parallel, so a little pessimistic).
+
+Larger template sets (1,500 and 5,000) were started but take over an hour each
+on this harness, because applying every template is linear in the template count;
+they are not reported here.
+
+This is a measurement, not a release claim: one corpus, one split, one seed, and no
+preregistered gate. Ranking is already near its ceiling once the product is
+proposed (conditional top-10 99.9%), so the remaining headroom is proposal
+coverage: 25.7% of val/test reactions still get no correct candidate.

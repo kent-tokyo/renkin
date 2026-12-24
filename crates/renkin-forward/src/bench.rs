@@ -1790,7 +1790,7 @@ fn aggregate(rows: &[&BenchRow]) -> BenchAggregate {
         .filter(|r| !r.failure_reason.is_non_attempt())
         .collect();
     let n_valid_rows = valid_rows.len();
-    let valid_input_rate = (n_total_rows > 0).then(|| n_valid_rows as f64 / n_total_rows as f64);
+    let valid_input_rate = (n_total_rows > 0).then_some(n_valid_rows as f64 / n_total_rows as f64);
 
     let with_positive: Vec<&BenchRow> = valid_rows
         .iter()
@@ -1798,7 +1798,7 @@ fn aggregate(rows: &[&BenchRow]) -> BenchAggregate {
         .filter(|r| r.correct_candidate_present)
         .collect();
     let proposal_coverage =
-        (n_valid_rows > 0).then(|| with_positive.len() as f64 / n_valid_rows as f64);
+        (n_valid_rows > 0).then_some(with_positive.len() as f64 / n_valid_rows as f64);
 
     let conditional = hit_rate_metrics(&with_positive, true);
     let end_to_end = hit_rate_metrics(&valid_rows, false);
@@ -1807,9 +1807,9 @@ fn aggregate(rows: &[&BenchRow]) -> BenchAggregate {
     let invalid_total: usize = valid_rows.iter().map(|r| r.invalid_candidate_count).sum();
     let no_op_total: usize = valid_rows.iter().map(|r| r.no_op_candidate_count).sum();
     let invalid_product_rate =
-        (raw_outcomes_total > 0).then(|| invalid_total as f64 / raw_outcomes_total as f64);
+        (raw_outcomes_total > 0).then_some(invalid_total as f64 / raw_outcomes_total as f64);
     let no_op_rate =
-        (raw_outcomes_total > 0).then(|| no_op_total as f64 / raw_outcomes_total as f64);
+        (raw_outcomes_total > 0).then_some(no_op_total as f64 / raw_outcomes_total as f64);
 
     let candidate_count_distribution = percentile_stats(
         valid_rows

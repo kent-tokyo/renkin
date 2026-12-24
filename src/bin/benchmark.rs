@@ -504,79 +504,6 @@ fn cmd_compare(paths: &[String]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod compare_tests {
-    use super::*;
-    use serde_json::json;
-
-    /// Build a minimal renkin-bench report with `name` == "UNK" for every
-    /// target, mirroring the real USPTO-50k data (all rows have name=UNK).
-    fn report(entries: &[(&str, bool)]) -> serde_json::Value {
-        let results: Vec<_> = entries
-            .iter()
-            .map(|(smiles, solved)| json!({"smiles": smiles, "name": "UNK", "solved": solved}))
-            .collect();
-        json!({ "success_rate": 0.0, "avg_time_ms": 0.0, "results": results })
-    }
-
-    /// Pins the dedup-key bug: all targets share name="UNK", and two targets
-    /// have genuinely different before/after outcomes (one newly solved, one
-    /// newly a regression). Keying on `name` alone collapses everything into
-    /// one "UNK" bucket and both deltas vanish. On unfixed code this test
-    /// fails (gained/lost end up empty or wrong); after the fix it passes.
-    #[test]
-    fn dedup_key_bug_is_fixed() {
-        let base = report(&[
-            ("CCO", true),  // unchanged: solved -> solved
-            ("CCN", false), // regression: unsolved -> solved is NOT this one
-            ("CCC", true),  // regression: solved -> unsolved
-            ("CCF", false), // unchanged: unsolved -> unsolved
-        ]);
-        let curr = report(&[
-            ("CCO", true),
-            ("CCN", true),  // gained
-            ("CCC", false), // lost
-            ("CCF", false),
-        ]);
-
-        let (gained, lost) = diff_solved_sets(&base, &curr).expect("reports should diff cleanly");
-        assert_eq!(gained, vec!["CCN".to_string()]);
-        assert_eq!(lost, vec!["CCC".to_string()]);
-    }
-
-    #[test]
-    fn duplicate_smiles_within_a_report_still_get_distinct_keys() {
-        // Same SMILES appears twice in each report (as happens ~4x in the
-        // real USPTO-50k test set) with different outcomes at each position.
-        let base = report(&[("CCO", true), ("CCO", false)]);
-        let curr = report(&[("CCO", true), ("CCO", true)]);
-
-        let (gained, lost) = diff_solved_sets(&base, &curr).expect("reports should diff cleanly");
-        // Only the second occurrence (index 1) changed outcome.
-        assert_eq!(gained, vec!["#1:CCO".to_string()]);
-        assert!(lost.is_empty());
-    }
-
-    #[test]
-    fn mismatched_target_counts_fail_loudly() {
-        let base = report(&[("CCO", true), ("CCN", false)]);
-        let curr = report(&[("CCO", true)]);
-
-        let err = diff_solved_sets(&base, &curr).expect_err("count mismatch must error");
-        assert!(err.to_string().contains("target-set mismatch"));
-    }
-
-    #[test]
-    fn mismatched_target_identity_fails_loudly() {
-        // Same count, but current swapped one target for a different molecule.
-        let base = report(&[("CCO", true), ("CCN", false)]);
-        let curr = report(&[("CCO", true), ("CCC", false)]);
-
-        let err = diff_solved_sets(&base, &curr).expect_err("identity mismatch must error");
-        assert!(err.to_string().contains("target-set mismatch"));
-    }
-}
-
 // ── cascade subcommand ───────────────────────────────────────────────────────
 
 #[derive(serde::Deserialize)]
@@ -1713,5 +1640,78 @@ fn avg_opt(rows: &[&BenchResult], f: impl Fn(&BenchResult) -> Option<f64>) -> f6
         0.0
     } else {
         vals.iter().sum::<f64>() / vals.len() as f64
+    }
+}
+
+#[cfg(test)]
+mod compare_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Build a minimal renkin-bench report with `name` == "UNK" for every
+    /// target, mirroring the real USPTO-50k data (all rows have name=UNK).
+    fn report(entries: &[(&str, bool)]) -> serde_json::Value {
+        let results: Vec<_> = entries
+            .iter()
+            .map(|(smiles, solved)| json!({"smiles": smiles, "name": "UNK", "solved": solved}))
+            .collect();
+        json!({ "success_rate": 0.0, "avg_time_ms": 0.0, "results": results })
+    }
+
+    /// Pins the dedup-key bug: all targets share name="UNK", and two targets
+    /// have genuinely different before/after outcomes (one newly solved, one
+    /// newly a regression). Keying on `name` alone collapses everything into
+    /// one "UNK" bucket and both deltas vanish. On unfixed code this test
+    /// fails (gained/lost end up empty or wrong); after the fix it passes.
+    #[test]
+    fn dedup_key_bug_is_fixed() {
+        let base = report(&[
+            ("CCO", true),  // unchanged: solved -> solved
+            ("CCN", false), // regression: unsolved -> solved is NOT this one
+            ("CCC", true),  // regression: solved -> unsolved
+            ("CCF", false), // unchanged: unsolved -> unsolved
+        ]);
+        let curr = report(&[
+            ("CCO", true),
+            ("CCN", true),  // gained
+            ("CCC", false), // lost
+            ("CCF", false),
+        ]);
+
+        let (gained, lost) = diff_solved_sets(&base, &curr).expect("reports should diff cleanly");
+        assert_eq!(gained, vec!["CCN".to_string()]);
+        assert_eq!(lost, vec!["CCC".to_string()]);
+    }
+
+    #[test]
+    fn duplicate_smiles_within_a_report_still_get_distinct_keys() {
+        // Same SMILES appears twice in each report (as happens ~4x in the
+        // real USPTO-50k test set) with different outcomes at each position.
+        let base = report(&[("CCO", true), ("CCO", false)]);
+        let curr = report(&[("CCO", true), ("CCO", true)]);
+
+        let (gained, lost) = diff_solved_sets(&base, &curr).expect("reports should diff cleanly");
+        // Only the second occurrence (index 1) changed outcome.
+        assert_eq!(gained, vec!["#1:CCO".to_string()]);
+        assert!(lost.is_empty());
+    }
+
+    #[test]
+    fn mismatched_target_counts_fail_loudly() {
+        let base = report(&[("CCO", true), ("CCN", false)]);
+        let curr = report(&[("CCO", true)]);
+
+        let err = diff_solved_sets(&base, &curr).expect_err("count mismatch must error");
+        assert!(err.to_string().contains("target-set mismatch"));
+    }
+
+    #[test]
+    fn mismatched_target_identity_fails_loudly() {
+        // Same count, but current swapped one target for a different molecule.
+        let base = report(&[("CCO", true), ("CCN", false)]);
+        let curr = report(&[("CCO", true), ("CCC", false)]);
+
+        let err = diff_solved_sets(&base, &curr).expect_err("identity mismatch must error");
+        assert!(err.to_string().contains("target-set mismatch"));
     }
 }

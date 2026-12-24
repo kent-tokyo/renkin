@@ -3084,3 +3084,24 @@ fn reductive_amination_retro_on_benzylamine() {
         "products must include aldehyde/ketone; got {flat:?}"
     );
 }
+
+#[test]
+fn split_fragments_memo_returns_identical_results_on_repeat() {
+    // The per-thread fragment memo must be invisible: a cold call, a warm
+    // call, and a rejected fragment (radical-like open aromatic chain) must
+    // each give the same answer every time.
+    let canonical = "CCO.c1ccccc1.cc";
+    let cold = split_fragments_from_canonical(canonical);
+    let warm = split_fragments_from_canonical(canonical);
+    let cold_smiles: Vec<&str> = cold.iter().map(|p| p.smiles.as_str()).collect();
+    let warm_smiles: Vec<&str> = warm.iter().map(|p| p.smiles.as_str()).collect();
+    assert_eq!(cold_smiles, warm_smiles);
+    assert_eq!(
+        cold_smiles,
+        ["C(C)O", "c1ccccc1"],
+        "invalid `cc` must stay rejected"
+    );
+    for (c, w) in cold.iter().zip(&warm) {
+        assert_eq!(canonical_smiles(&c.mol), canonical_smiles(&w.mol));
+    }
+}

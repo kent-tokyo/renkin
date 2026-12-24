@@ -111,11 +111,43 @@ docstring). The 500 templates, their manifest and the report are committed in
 `data/forward_baseline/uspto50k_train500_*`. Latency is p50 12.8 ms, p95 16.6 ms
 (single thread, three runs in parallel, so a little pessimistic).
 
-Larger template sets (1,500 and 5,000) were started but take over an hour each
-on this harness, because applying every template is linear in the template count;
-they are not reported here.
+Larger template sets are measured in the next section.
 
 This is a measurement, not a release claim: one corpus, one split, one seed, and no
 preregistered gate. Ranking is already near its ceiling once the product is
 proposed (conditional top-10 99.9%), so the remaining headroom is proposal
 coverage: 25.7% of val/test reactions still get no correct candidate.
+
+## More templates: coverage versus latency (val subset)
+
+The empty-pool bucket (no template applies) is the largest miss class, so the
+next question is how much a bigger template set helps. Templates are the first
+500 / 1,500 / 5,000 by frequency, all extracted from the harness `train` split
+only. Measured on the first 3,000 `val` reactions (a subset, so each run's
+manifest records that subset's hash as the corpus; the split of every reaction
+is unchanged because it depends only on its own group key). Test was not used.
+
+| Templates | Coverage | E2E top-1 | E2E top-10 | Cond. top-10 | Empty pool | p50 latency |
+|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 73.6% | 52.6% | 73.5% | 99.9% | 14.2% | 8 ms |
+| 1,500 | 82.8% | 57.7% | 82.6% | 99.8% | 7.1% | 163 ms |
+| 5,000 | 86.9% | 59.7% | 86.5% | 99.6% | 4.4% | 666 ms |
+
+More templates raise coverage with diminishing returns (+9.2 points for the
+first 1,000 extra templates, +4.1 for the next 3,500) and no real ranking cost
+(conditional top-10 stays above 99.5%). The price is latency: p50 grows roughly
+linearly with the template count (three runs shared 4 CPUs, so absolute times are
+pessimistic). Today every template is attempted against every input, so a
+5,000-template set is about 80x slower than the 500-template one at p50.
+
+The practical next step is therefore not more templates but **template
+indexing or pre-filtering** (skip templates whose reaction-centre atoms cannot
+be present in the reactants), which would let a large set be used at the
+500-template latency. A leakage-safe run on the full val and test splits at
+5,000 templates would still be needed before any claim.
+
+Artifacts: `data/forward_baseline/uspto50k_val3000_train{500,1500,5000}_{report,manifest}.json`.
+The templates are not committed; re-extract them with
+`scripts/prepare_forward_train_templates.py` (two count-1 stereo templates can
+differ between extractions because of upstream RDKit ordering, which is below
+the top 500 but can matter near the top-5,000 cut).

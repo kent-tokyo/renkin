@@ -127,24 +127,26 @@ only. Measured on the first 3,000 `val` reactions (a subset, so each run's
 manifest records that subset's hash as the corpus; the split of every reaction
 is unchanged because it depends only on its own group key). Test was not used.
 
-| Templates | Coverage | E2E top-1 | E2E top-10 | Cond. top-10 | Empty pool | p50 latency |
-|---:|---:|---:|---:|---:|---:|---:|
-| 500 | 73.6% | 52.6% | 73.5% | 99.9% | 14.2% | 8 ms |
-| 1,500 | 82.8% | 57.7% | 82.6% | 99.8% | 7.1% | 163 ms |
-| 5,000 | 86.9% | 59.7% | 86.5% | 99.6% | 4.4% | 666 ms |
+| Templates | Coverage | E2E top-1 | E2E top-10 | Cond. top-10 | Empty pool | p50 latency | p95 latency |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 73.6% | 52.6% | 73.5% | 99.9% | 14.2% | 2.3 ms | 4.8 ms |
+| 1,500 | 82.8% | 57.7% | 82.6% | 99.8% | 7.1% | 7.7 ms | 14.3 ms |
+| 5,000 | 86.9% | 59.7% | 86.5% | 99.6% | 4.4% | 36.8 ms | 63.3 ms |
 
 More templates raise coverage with diminishing returns (+9.2 points for the
 first 1,000 extra templates, +4.1 for the next 3,500) and no real ranking cost
-(conditional top-10 stays above 99.5%). The price is latency: p50 grows roughly
-linearly with the template count (three runs shared 4 CPUs, so absolute times are
-pessimistic). Today every template is attempted against every input, so a
-5,000-template set is about 80x slower than the 500-template one at p50.
+(conditional top-10 stays above 99.5%).
 
-The practical next step is therefore not more templates but **template
-indexing or pre-filtering** (skip templates whose reaction-centre atoms cannot
-be present in the reactants), which would let a large set be used at the
-500-template latency. A leakage-safe run on the full val and test splits at
-5,000 templates would still be needed before any claim.
+**Latency note.** The first version of this table reported p50 of 8 / 163 / 666 ms,
+which looked like linear growth in the template count. That was an artefact:
+`predict_products_detailed` leans on chematic's shared compiled-reaction cache,
+which holds 2,048 entries, so a rule set past that size is recompiled on every
+prediction. `PreparedForwardRules` (compile once, then
+`predict_products_prepared`) removes the cliff: identical candidates, warnings
+and statistics on all 9,000 rows above, 4x faster at 500 templates and 18x at
+5,000. The benchmark harness now uses it, so `elapsed_ms` measures prediction and
+not rule compilation (about 0.5 s once for 5,000 templates). The numbers above
+were taken with three runs sharing 4 CPUs.
 
 Artifacts: `data/forward_baseline/uspto50k_val3000_train{500,1500,5000}_{report,manifest}.json`.
 The templates are not committed; re-extract them with

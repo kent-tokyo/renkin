@@ -41,8 +41,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ForwardPredictConfig, hash_string_sequence, load_templates_strict, predict_products_detailed,
-    sha256_hex_of_file,
+    ForwardPredictConfig, PreparedForwardRules, hash_string_sequence, load_templates_strict,
+    predict_products_prepared, sha256_hex_of_file,
 };
 
 /// Schema version of one corpus input line. Bump whenever a field is added,
@@ -1464,6 +1464,7 @@ fn prediction_reactants(reaction: &BenchReaction) -> Vec<&str> {
 fn compute_row(
     reaction: &BenchReaction,
     rules: &[RetroRule],
+    prepared: &PreparedForwardRules,
     provenance: &RowProvenance,
 ) -> Result<BenchRow> {
     // The corpus's own reactant text, in the corpus's own order -- NOT
@@ -1479,7 +1480,7 @@ fn compute_row(
     };
 
     let start = std::time::Instant::now();
-    let predict_result = predict_products_detailed(&reactant_refs, rules, &config);
+    let predict_result = predict_products_prepared(&reactant_refs, rules, prepared, &config);
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
     let report = match predict_result {
@@ -2261,9 +2262,19 @@ pub fn run_benchmark_with_template_manifest(
         rules_file_sha256: rules_file_sha256.clone(),
     };
 
+    // Compiled once, outside the per-row timer: a rule set larger than
+    // chematic's 2,048-entry shared cache would otherwise be recompiled on
+    // every row. `elapsed_ms` therefore measures prediction, not rule loading.
+    let prepared_rules = PreparedForwardRules::new(&rules);
+
     let mut rows: Vec<BenchRow> = Vec::with_capacity(reactions.len() + invalid_attempts.len());
     for reaction in &reactions {
-        rows.push(compute_row(reaction, &rules, &row_provenance)?);
+        rows.push(compute_row(
+            reaction,
+            &rules,
+            &prepared_rules,
+            &row_provenance,
+        )?);
     }
     for attempt in &invalid_attempts {
         rows.push(invalid_row(attempt, &row_provenance)?);
@@ -2949,7 +2960,13 @@ not json at all
         };
 
         assert_eq!(prediction_reactants(&reaction), ["C[C@H](N)C(=O)O", "CCO"]);
-        let row = compute_row(&reaction, &rules, &provenance).unwrap();
+        let row = compute_row(
+            &reaction,
+            &rules,
+            &PreparedForwardRules::new(&rules),
+            &provenance,
+        )
+        .unwrap();
         assert_eq!(row.reactants_original, reaction.reactants_original);
 
         // The selection is tested directly, rather than pinning a candidate

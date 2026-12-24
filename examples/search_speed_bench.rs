@@ -23,6 +23,10 @@
 //!   --depth 5 --beam-width 100 --max-expansions 20 --repeat 3
 //! ```
 //!
+//! `--ring-context-policy disabled|conservative` (default `disabled`, the
+//! v1.0.13 baseline) selects the ring-context guard; `conservative` loads the
+//! built-in sidecar and is what users get by default with the shipped corpus.
+//!
 //! `--targets` accepts either a `.smi` file (first whitespace token per
 //! line, `#` comments skipped) or a JSONL file with `canonical_smiles`.
 
@@ -44,6 +48,7 @@ struct Args {
     max_expansions: Option<u64>,
     repeat: usize,
     per_target: bool,
+    ring_context_policy: String,
 }
 
 fn parse_args() -> Result<Args> {
@@ -58,6 +63,7 @@ fn parse_args() -> Result<Args> {
         max_expansions: None,
         repeat: 1,
         per_target: false,
+        ring_context_policy: "disabled".to_string(),
     };
     let mut i = 1;
     while i < argv.len() {
@@ -78,9 +84,13 @@ fn parse_args() -> Result<Args> {
             "--max-expansions" => a.max_expansions = Some(value()?.parse()?),
             "--repeat" => a.repeat = value()?.parse::<usize>()?.max(1),
             "--per-target" => a.per_target = true,
+            "--ring-context-policy" => a.ring_context_policy = value()?,
             other => bail!("unknown argument {other:?}"),
         }
         i += 1;
+    }
+    if !matches!(a.ring_context_policy.as_str(), "disabled" | "conservative") {
+        bail!("--ring-context-policy must be `disabled` or `conservative`");
     }
     if a.targets.is_empty() || a.stock.is_empty() {
         bail!("--targets and --stock are required");
@@ -170,6 +180,27 @@ fn main() -> Result<()> {
         }
         rules.extend(extra);
     }
+    // `conservative` is what the CLI selects by default for the shipped
+    // template corpus (PR #298), so it is the configuration users actually
+    // run. It needs the checked-in sidecar, which only matches the shipped
+    // corpus: fail loudly rather than silently measuring `disabled`.
+    let ring_context = match args.ring_context_policy.as_str() {
+        "conservative" => {
+            let path = args
+                .templates
+                .as_deref()
+                .context("--ring-context-policy conservative requires --templates")?;
+            let content =
+                std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+            let guard = renkin::ring_context::RingContextGuard::load_builtin(&content)?
+                .context("no built-in ring-context sidecar matches --templates")?;
+            renkin::ring_context::RingContextConfig::Guarded {
+                guard: std::sync::Arc::new(guard),
+                policy: renkin::ring_context::ExtractedTemplateSafetyPolicy::CONSERVATIVE,
+            }
+        }
+        _ => renkin::ring_context::RingContextConfig::Disabled,
+    };
     let config = SearchConfig {
         max_depth: args.depth,
         max_routes: 1,
@@ -177,12 +208,12 @@ fn main() -> Result<()> {
         max_expansions: args.max_expansions,
         timing_diagnostics: true,
         verbose: false,
-        // Pinned, not defaulted: the ring-context gate changes which matches
+        // Pinned (default `disabled`), not the library default: the ring-context gate changes which matches
         // survive, so a speed number measured under a different policy is not
         // comparable to the v1.0.13 baseline this bench exists to compare
         // against. Stated explicitly here so a future change of the *default*
         // policy cannot silently move the baseline.
-        ring_context: renkin::ring_context::RingContextConfig::Disabled,
+        ring_context,
         ..Default::default()
     };
 
@@ -275,6 +306,7 @@ fn main() -> Result<()> {
     let summary = serde_json::json!({
         "targets": targets.len(),
         "repeat": args.repeat,
+        "ring_context_policy": args.ring_context_policy,
         "threads": rayon::current_num_threads(),
         "p50_ms": percentile(&sorted, 0.50),
         "p95_ms": percentile(&sorted, 0.95),

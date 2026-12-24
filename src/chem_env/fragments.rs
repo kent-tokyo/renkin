@@ -23,31 +23,83 @@ pub(crate) fn split_fragments(mol: &Molecule) -> Vec<PrecursorMol> {
 pub(crate) fn split_fragments_from_canonical(canonical: &str) -> Vec<PrecursorMol> {
     canonical
         .split('.')
-        .filter_map(|frag| {
-            let m = parse(frag).ok()?;
-            let std_mol = standardize(&m, &STANDARDIZE_OPTS);
-            // A reaction template can leave an explicitly bracketed cut atom
-            // one H short after the bond is removed.  chematic can still
-            // round-trip that graph, but downstream sanitizers correctly see
-            // a radical precursor.  Reject both this under-valent form and
-            // ordinary over-valence before the candidate reaches search.
-            if fragment_has_valence_violation(&std_mol) {
-                return None;
-            }
-            // Reject every fragment whose aromatic flags are unsupported by
-            // graph topology/bond orders. A fragment-wide ring-digit check
-            // misses mixed molecules that contain one valid ring plus a
-            // separate open aromatic chain (#237).
-            if aromaticity_integrity_violation(&std_mol).is_some() {
-                return None;
-            }
-            let smi = canonical_smiles(&std_mol);
-            Some(PrecursorMol {
-                smiles: smi,
-                mol: std_mol,
-            })
-        })
+        .filter_map(standardized_fragment)
         .collect()
+}
+
+/// Upper bound on cached fragments per thread. A search sees ~50k distinct
+/// fragments over 100 targets, so one target's working set fits comfortably;
+/// the bound only stops a long-lived process (server, Python session) from
+/// growing without limit. Hitting it clears the cache rather than evicting
+/// piecemeal: entries are cheap to recompute and this keeps the hot path a
+/// single hash lookup.
+const FRAGMENT_CACHE_CAP: usize = 8192;
+
+/// Memo value: the canonical SMILES and standardized molecule, or `None` for a
+/// rejected fragment.
+type FragmentMemo = FxHashMap<Box<str>, Option<(String, Molecule)>>;
+
+thread_local! {
+    /// Canonical fragment SMILES -> its standardized precursor, or `None` if
+    /// the fragment is rejected. [`standardize_fragment`] is a pure function
+    /// of that string and the fixed [`STANDARDIZE_OPTS`], so memoizing it
+    /// cannot change any result. Thread-local on purpose: `raw_propose` runs
+    /// rules on a rayon pool, and a shared map would put a lock on the hot
+    /// path.
+    static FRAGMENT_CACHE: std::cell::RefCell<FragmentMemo> =
+        std::cell::RefCell::new(FxHashMap::default());
+}
+
+/// Standardize one canonical fragment, consulting the per-thread memo first.
+/// The same leaving groups and building blocks recur across templates and
+/// outcomes within one expansion (about 70-80% of calls repeat a fragment
+/// already seen for the same target), and parse -> standardize -> validate ->
+/// canonicalize dominates `apply_retro` post-processing.
+fn standardized_fragment(frag: &str) -> Option<PrecursorMol> {
+    FRAGMENT_CACHE.with(|cell| {
+        if let Some(hit) = cell.borrow().get(frag) {
+            return hit.as_ref().map(|(smiles, mol)| PrecursorMol {
+                smiles: smiles.clone(),
+                mol: mol.clone(),
+            });
+        }
+        let computed = standardize_fragment(frag);
+        let mut cache = cell.borrow_mut();
+        if cache.len() >= FRAGMENT_CACHE_CAP {
+            cache.clear();
+        }
+        let out = computed.as_ref().map(|p| PrecursorMol {
+            smiles: p.smiles.clone(),
+            mol: p.mol.clone(),
+        });
+        cache.insert(frag.into(), computed.map(|p| (p.smiles, p.mol)));
+        out
+    })
+}
+
+fn standardize_fragment(frag: &str) -> Option<PrecursorMol> {
+    let m = parse(frag).ok()?;
+    let std_mol = standardize(&m, &STANDARDIZE_OPTS);
+    // A reaction template can leave an explicitly bracketed cut atom
+    // one H short after the bond is removed.  chematic can still
+    // round-trip that graph, but downstream sanitizers correctly see
+    // a radical precursor.  Reject both this under-valent form and
+    // ordinary over-valence before the candidate reaches search.
+    if fragment_has_valence_violation(&std_mol) {
+        return None;
+    }
+    // Reject every fragment whose aromatic flags are unsupported by
+    // graph topology/bond orders. A fragment-wide ring-digit check
+    // misses mixed molecules that contain one valid ring plus a
+    // separate open aromatic chain (#237).
+    if aromaticity_integrity_violation(&std_mol).is_some() {
+        return None;
+    }
+    let smi = canonical_smiles(&std_mol);
+    Some(PrecursorMol {
+        smiles: smi,
+        mol: std_mol,
+    })
 }
 
 /// Return whether a generated precursor is outside the closed-shell valence

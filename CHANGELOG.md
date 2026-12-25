@@ -8,6 +8,16 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `renkin-forward`: `PreparedForwardRules` and `predict_products_prepared` compile a
+  rule set's forward SMIRKS once. Results are identical to
+  `predict_products_detailed`; rule sets above chematic's 2,048-entry shared
+  cache (about 1,000 templates once variants are counted) were recompiled on
+  every call, so p50 latency drops from 163 ms to 8 ms at 1,500 templates and from
+  666 ms to 37 ms at 5,000. `renkin-forward benchmark` uses it, so `elapsed_ms` no
+  longer includes rule compilation. Refs #61.
+
 ## [1.0.17] - 2026-12-12 "MCP Route Selection"
 
 ### Upgrade notes

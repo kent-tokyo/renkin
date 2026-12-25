@@ -191,6 +191,89 @@ fn reverse_smirks_validated(smirks: &str) -> std::result::Result<String, String>
     Ok(fwd)
 }
 
+/// One forward SMIRKS reading of a template, optionally compiled once.
+struct PreparedForwardVariant {
+    smirks: String,
+    /// `None` runs through `chematic::rxn::run_reactants`, which keeps its own
+    /// bounded cache. `Some` holds the compiled reaction (or the compile error,
+    /// as its `Debug` text, replayed on every call exactly as `run_reactants`
+    /// would return it).
+    compiled: Option<Result<chematic::rxn::PreparedReaction, String>>,
+}
+
+impl PreparedForwardVariant {
+    fn uncompiled(smirks: String) -> Self {
+        Self {
+            smirks,
+            compiled: None,
+        }
+    }
+
+    fn compile(smirks: String) -> Self {
+        let compiled = chematic::rxn::PreparedReaction::new(&smirks).map_err(|e| format!("{e:?}"));
+        Self {
+            smirks,
+            compiled: Some(compiled),
+        }
+    }
+
+    /// Error text is the `Debug` rendering `run_reactants` failures were
+    /// previously reported with.
+    fn run(&self, reactants: &[&Molecule]) -> std::result::Result<Vec<Vec<Molecule>>, String> {
+        match &self.compiled {
+            None => {
+                chematic::rxn::run_reactants(&self.smirks, reactants).map_err(|e| format!("{e:?}"))
+            }
+            Some(Ok(reaction)) => reaction
+                .run_reactants(reactants)
+                .map_err(|e| format!("{e:?}")),
+            Some(Err(e)) => Err(e.clone()),
+        }
+    }
+}
+
+struct PreparedForwardRule {
+    variants: Vec<PreparedForwardVariant>,
+}
+
+/// Forward SMIRKS for a rule set, reversed, validated and compiled once.
+///
+/// `predict_products_detailed` re-derives all of this on every call and relies on
+/// chematic's shared compiled-reaction cache, which holds 2,048 entries. A rule
+/// set larger than that thrashes the cache and recompiles templates on every
+/// prediction (about 20x slower at 5,000 templates). Build this once and call
+/// [`predict_products_prepared`] for repeated predictions.
+pub struct PreparedForwardRules {
+    rules: Vec<PreparedForwardRule>,
+}
+
+impl PreparedForwardRules {
+    pub fn new(rules: &[RetroRule]) -> Self {
+        let rules = rules
+            .iter()
+            .map(|rule| PreparedForwardRule {
+                variants: if rule.smirks.is_empty() {
+                    Vec::new()
+                } else {
+                    forward_smirks_variants(&rule.smirks)
+                        .into_iter()
+                        .map(PreparedForwardVariant::compile)
+                        .collect()
+                },
+            })
+            .collect();
+        Self { rules }
+    }
+
+    pub fn len(&self) -> usize {
+        self.rules.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+}
+
 /// Every forward SMIRKS to actually attempt for `retro_smirks`. For a
 /// `[#N]`-bearing template (Issue #88), `#N` doesn't say whether the atom
 /// is aromatic, so every independently-validated retro-direction reading
@@ -448,6 +531,36 @@ pub fn predict_products_detailed(
     rules: &[RetroRule],
     config: &ForwardPredictConfig,
 ) -> Result<ForwardPredictionReport> {
+    predict_products_inner(reactants, rules, config, None)
+}
+
+/// [`predict_products_detailed`] against a rule set whose forward SMIRKS were
+/// already reversed, validated and compiled once by
+/// [`PreparedForwardRules::new`]. The result is identical; only the repeated
+/// per-call SMIRKS parsing is avoided. `prepared` must have been built from the
+/// same `rules` slice (checked: a length mismatch is an error).
+pub fn predict_products_prepared(
+    reactants: &[&str],
+    rules: &[RetroRule],
+    prepared: &PreparedForwardRules,
+    config: &ForwardPredictConfig,
+) -> Result<ForwardPredictionReport> {
+    if prepared.rules.len() != rules.len() {
+        bail!(
+            "prepared forward rules were built for {} rules but {} were supplied",
+            prepared.rules.len(),
+            rules.len()
+        );
+    }
+    predict_products_inner(reactants, rules, config, Some(prepared))
+}
+
+fn predict_products_inner(
+    reactants: &[&str],
+    rules: &[RetroRule],
+    config: &ForwardPredictConfig,
+    prepared: Option<&PreparedForwardRules>,
+) -> Result<ForwardPredictionReport> {
     if config.max_results == 0 {
         bail!("max_results must be greater than 0");
     }
@@ -542,7 +655,17 @@ pub fn predict_products_detailed(
 
         stats.templates_attempted += 1;
 
-        let fwd_variants = forward_smirks_variants(&rule.smirks);
+        let owned_variants;
+        let fwd_variants: &[PreparedForwardVariant] = match prepared {
+            Some(p) => &p.rules[source_rank].variants,
+            None => {
+                owned_variants = forward_smirks_variants(&rule.smirks)
+                    .into_iter()
+                    .map(PreparedForwardVariant::uncompiled)
+                    .collect::<Vec<_>>();
+                &owned_variants
+            }
+        };
         if fwd_variants.is_empty() {
             let msg = format!(
                 "template {:?}: no valid forward SMIRKS reading",
@@ -570,10 +693,10 @@ pub fn predict_products_detailed(
         // candidate merge below dedupes by (candidate_id, template_id,
         // rule_name), so this never inflates the final candidate list.
         let mut outcomes: Vec<Vec<Molecule>> = Vec::new();
-        let mut last_err = None;
-        for fwd in &fwd_variants {
+        let mut last_err: Option<String> = None;
+        for fwd in fwd_variants {
             for ordering in &orderings {
-                match chematic::rxn::run_reactants(fwd, ordering) {
+                match fwd.run(ordering) {
                     Ok(o) => outcomes.extend(o),
                     Err(e) => last_err = Some(e),
                 }
@@ -583,10 +706,7 @@ pub fn predict_products_detailed(
         if outcomes.is_empty() {
             if let Some(e) = last_err {
                 stats.template_application_errors += 1;
-                let msg = format!(
-                    "template {:?}: run_reactants failed: {e:?}",
-                    rule.template_id
-                );
+                let msg = format!("template {:?}: run_reactants failed: {e}", rule.template_id);
                 if config.strict_template_errors {
                     bail!(msg);
                 }
@@ -3507,5 +3627,73 @@ mod tests {
         let result = load_partners_strict(path.to_str().unwrap());
         std::fs::remove_file(&path).ok();
         assert!(result.is_err());
+    }
+    // `PreparedForwardRules` must change speed only, never results.
+    #[test]
+    fn prepared_prediction_matches_unprepared_on_default_rules() {
+        let rules = renkin::chem_env::default_rules();
+        let prepared = PreparedForwardRules::new(&rules);
+        assert_eq!(prepared.len(), rules.len());
+        let config = ForwardPredictConfig::default();
+        let cases: &[&[&str]] = &[
+            &["CC(=O)O", "NCc1ccccc1"],
+            &["Brc1ccccc1", "OB(O)c1ccccc1"],
+            &["CCO"],
+            &["c1ccccc1C(=O)Cl", "CCN", "O"],
+        ];
+        for reactants in cases {
+            let a = predict_products_detailed(reactants, &rules, &config).unwrap();
+            let b = predict_products_prepared(reactants, &rules, &prepared, &config).unwrap();
+            assert_eq!(
+                serde_json::to_string(&a).unwrap(),
+                serde_json::to_string(&b).unwrap(),
+                "reports differ for {reactants:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_prediction_matches_unprepared_with_hash_atom_and_bad_templates() {
+        let mut rules = renkin::chem_env::default_rules();
+        // A `[#N]` template (several forward readings) and one that cannot be
+        // reversed into a valid forward SMIRKS; both must behave identically.
+        rules.push(RetroRule {
+            name: "hash_atom_probe".to_string(),
+            template_id: "probe_hash".to_string(),
+            smirks: "[N:5]#[C:4]-[c:1](:[c:2]):[c:3]>>Br-[c:1](:[c:2]):[c:3].[Cu]-[C:4]#[N:5]"
+                .to_string(),
+            weight: 1.0,
+            ..rules[0].clone()
+        });
+        rules.push(RetroRule {
+            name: "not_a_reaction".to_string(),
+            template_id: "probe_bad".to_string(),
+            smirks: "[C:1]".to_string(),
+            weight: 1.0,
+            ..rules[0].clone()
+        });
+        let prepared = PreparedForwardRules::new(&rules);
+        let config = ForwardPredictConfig::default();
+        let reactants: &[&str] = &["Brc1ccc(C#N)cc1", "[Cu]C#N"];
+        let a = predict_products_detailed(reactants, &rules, &config).unwrap();
+        let b = predict_products_prepared(reactants, &rules, &prepared, &config).unwrap();
+        assert_eq!(
+            serde_json::to_string(&a).unwrap(),
+            serde_json::to_string(&b).unwrap()
+        );
+    }
+
+    #[test]
+    fn prepared_prediction_rejects_a_rule_count_mismatch() {
+        let rules = renkin::chem_env::default_rules();
+        let prepared = PreparedForwardRules::new(&rules[..rules.len() - 1]);
+        let err = predict_products_prepared(
+            &["CCO"],
+            &rules,
+            &prepared,
+            &ForwardPredictConfig::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("were supplied"), "{err}");
     }
 }

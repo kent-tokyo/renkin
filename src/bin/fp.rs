@@ -23,6 +23,19 @@ fn main() {
         use_double_fold: false,
     };
 
+    // `renkin-fp --fingerprint-version`: print the bits version to record in a
+    // model manifest (`fingerprint_name` / `fingerprint_version`).
+    if std::env::args().nth(1).as_deref() == Some("--fingerprint-version") {
+        match chematic::fp::fingerprint_version("ecfp4") {
+            Some(v) => println!("ecfp4 {v}"),
+            None => {
+                eprintln!("chematic reports no version for ecfp4");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());

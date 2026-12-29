@@ -8,6 +8,7 @@ pub mod compiled_stock;
 pub mod constraints;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod coverage_mode;
+pub mod default_stock;
 pub mod display;
 pub mod diversity;
 pub mod evidence;

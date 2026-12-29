@@ -10,6 +10,7 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- MCP: new `audit_route` tool audits route-export JSON from RENKIN, AiZynthFinder, Syntheseus or SynPlanner (inline text only, no file access, no default stock). It is appended after the existing tools; no existing tool's input or output changed. `capabilities` gains an additive `external_route_audit_tool` field and the MCP contract an `external_route_audit` block; `arbitrary_external_route_import` stays `false`.
 - Guide "Audit routes from other planners"; the READMEs, docs home page and crate description now lead with route auditing.
 - Development only: AnTT (Rattle) proofs about models of the audit verdict and
   step-status rollup logic, checked against the Rust code on generated inputs

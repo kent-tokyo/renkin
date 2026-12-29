@@ -20,6 +20,8 @@ for route in report.routes:
     print(route.status, [finding.code for finding in route.findings])
 ```
 
+Agents can call the same checks through the [MCP server](mcp.md) (`audit_route`).
+
 The CLI does the same (`cargo install renkin`):
 
 ```bash

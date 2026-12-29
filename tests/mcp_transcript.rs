@@ -100,6 +100,12 @@ fn legacy_transcript_stdout_matches_golden_fixture_structurally() {
         if i == 1 {
             let mut g2 = g.clone();
             let mut w2 = w.clone();
+            // `audit_route` was appended after the original seven tools
+            // (additive; no existing tool moved). Drop exactly that entry and
+            // require it to be the last one.
+            let tools = g2["result"]["tools"].as_array_mut().unwrap();
+            let last = tools.pop().expect("tools/list is not empty");
+            assert_eq!(last["name"], "audit_route");
             for tool_index in [0, 4, 5] {
                 g2["result"]["tools"][tool_index]["description"] = Value::Null;
                 w2["result"]["tools"][tool_index]["description"] = Value::Null;
@@ -330,4 +336,45 @@ fn clean_eof_shutdown_within_a_reasonable_time() {
         start.elapsed() < Duration::from_secs(10),
         "process took too long to exit on EOF with no input"
     );
+}
+
+/// `audit_route` over the real stdio binary in the modern era: a real captured
+/// AiZynthFinder export is audited inline, the result is structured, and the
+/// original tools are still listed first and in their original order.
+#[test]
+fn modern_audit_route_audits_a_real_external_export_over_stdio() {
+    let route = include_str!("fixtures/aizynthfinder/v4.4.1/single_trees.json");
+    let meta = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let list =
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta": meta}});
+    let call = serde_json::json!({
+        "jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"_meta": meta, "name":"audit_route",
+                  "arguments":{"route": route, "format":"aizynthfinder"}}
+    });
+    let (stdout, stderr, ok) = run(&format!("{list}\n{call}\n"));
+    assert!(ok && stderr.is_empty(), "stderr: {stderr}");
+    let resp = lines_as_json(&stdout);
+
+    let names: Vec<&str> = resp[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 8);
+    assert_eq!(names[0], "find_routes");
+    assert_eq!(names[6], "diagnose_failure");
+    assert_eq!(names[7], "audit_route");
+
+    let result = &resp[1]["result"];
+    assert_ne!(result["isError"], true, "{result}");
+    let report = &result["structuredContent"];
+    assert_eq!(report["summary"]["routes_total"], 3);
+    // No stock was supplied, so nothing may come back as a pass.
+    assert_eq!(report["summary"]["pass"], 0);
+    assert_eq!(report["summary"]["partial"], 3);
 }

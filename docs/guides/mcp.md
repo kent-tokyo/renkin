@@ -98,6 +98,18 @@ built binary, so they stay runnable.
 | `plan_with_constraints` | Plan with explicit stock, cost, element, and family constraints. |
 | `estimate_diversity` | Summarize route-set diversity without claiming experimental independence. |
 | `diagnose_failure` | Report search loss signals for an unsolved target. |
+| `audit_route` | Audit route-export JSON from RENKIN, AiZynthFinder, Syntheseus or SynPlanner. |
+
+### Auditing another planner's route
+
+`audit_route` takes the route export as **inline text** (`route`), with optional
+`format` (default `auto`), `policy` (default `standard`) and `stock` (one SMILES
+per line). It reads no files, accepts no gzip, and has no default stock: without
+`stock` the stock check is reported as not evaluated, never as passed. It runs
+the same checks as `renkin audit-route` (see
+[Audit routes from other planners](audit-other-planners.md)) and returns the
+same report as structured content. Audited routes are not stored, so they have no
+`route_id`. A verdict is not a claim that the synthesis works in the laboratory.
 
 `tools/list` is authoritative for each argument schema, required fields, and
 stable/experimental status. Clients must reject unknown parameters rather than

@@ -81,6 +81,7 @@ pub(crate) fn run_capabilities(args: &[String]) -> Result<()> {
             "stability": "stable",
             "discovery": "tools/list",
             "arbitrary_external_route_import": false,
+            "external_route_audit_tool": "audit_route",
         },
     });
     println!("{}", serde_json::to_string_pretty(&payload)?);

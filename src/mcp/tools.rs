@@ -472,6 +472,15 @@ pub static TOOLS: &[ToolDefinition] = &[
         modern_output_schema: Some(output_schema_diagnose_failure),
         handler: handle_diagnose_failure,
     },
+    ToolDefinition {
+        name: "audit_route",
+        title: "Audit a route from any supported planner",
+        description: "Audit route-export JSON from RENKIN, AiZynthFinder, Syntheseus or SynPlanner with the same deterministic checks: route structure, leaves against the stock you supply, and forward replay where the export carries atom-mapped reactions. Input is passed inline (no file access, no gzip). Without a stock the stock check is reported as not evaluated, never as passed. A verdict is not a claim that the synthesis works in the laboratory.",
+        legacy_input_schema: legacy_schema_audit_route,
+        modern_input_schema: modern_schema_audit_route,
+        modern_output_schema: Some(output_schema_audit_route),
+        handler: handle_audit_route,
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static ToolDefinition> {
@@ -503,6 +512,16 @@ pub fn capability_contract() -> Value {
             "tool_schemas": "tools/list",
             "supported_tools": tool_names,
             "arbitrary_external_route_import": false,
+            "external_route_audit": {
+                "tool": "audit_route",
+                "input": "inline_text",
+                "reads_caller_paths": false,
+                "gzip_input": false,
+                "accepted_formats": ["auto", "renkin", "interchange", "aizynthfinder", "syntheseus", "synplanner"],
+                "policies": ["informational", "standard", "strict"],
+                "max_route_text_bytes": crate::bridge::audit_route::MAX_AUDIT_ROUTE_TEXT_BYTES,
+                "max_stock_text_bytes": crate::bridge::audit_route::MAX_AUDIT_STOCK_TEXT_BYTES,
+            },
         },
         "search": {
             "stability": "stable",
@@ -554,7 +573,7 @@ pub fn dispatch_legacy(msg_params: &Value, store: &mut RouteStore) -> ToolOutcom
     let smiles = match args["smiles"].as_str() {
         Some(s) => s,
         // validate_route / explain_route take a route_id instead.
-        None if args.get("route_id").is_some() => "",
+        None if args.get("route_id").is_some() || args.get("route").is_some() => "",
         None => return ToolOutcome::error("missing required argument: smiles"),
     };
     (definition.handler)(smiles, args, store)
@@ -1633,6 +1652,58 @@ fn handle_validate_route(smiles: &str, args: &Value, store: &mut RouteStore) -> 
     ToolOutcome::ok_structured(format!("{}{text}", id_lines[0]), structured)
 }
 
+/// `audit_route`: audits an externally produced route export, passed inline.
+///
+/// Deliberately separate from the route store: an audited route is never
+/// stored, so `route_id`-based tools keep operating only on routes this
+/// session produced itself. No filesystem access and no default stock: the
+/// stock is exactly what the caller supplies, so an absent stock is reported
+/// as `StockNotProvided` rather than silently checked against a built-in set.
+fn handle_audit_route(_smiles: &str, args: &Value, _store: &mut RouteStore) -> ToolOutcome {
+    let Some(route) = args["route"].as_str() else {
+        return ToolOutcome::error("missing required argument: route");
+    };
+    let format = args["format"].as_str().unwrap_or("auto");
+    let policy_name = args["policy"].as_str().unwrap_or("standard");
+    let stock_text = args["stock"].as_str().unwrap_or("");
+    if let Err(e) = crate::bridge::validate_audit_text_inputs(route, stock_text) {
+        return ToolOutcome::error(format!("{e:#}"));
+    }
+    let policy = match policy_name.parse::<crate::bridge::AuditPolicy>() {
+        Ok(policy) => policy,
+        Err(e) => return ToolOutcome::error(e),
+    };
+    let stock =
+        (!stock_text.trim().is_empty()).then(|| crate::bridge::parse_stock_text(stock_text));
+    let rules = chem_env::default_rules();
+    let report = match crate::bridge::build_audit_route_report_with_policy(
+        route,
+        format,
+        stock.as_ref(),
+        &rules,
+        policy,
+    ) {
+        Ok(report) => report,
+        Err(e) => return ToolOutcome::error(format!("{e:#}")),
+    };
+    let structured = match serde_json::to_value(&report) {
+        Ok(value) => value,
+        Err(e) => return ToolOutcome::error(format!("could not serialize audit report: {e}")),
+    };
+    let summary = &report.summary;
+    let mut text = format!(
+        "{} routes audited ({} policy): {} pass, {} fail, {} partial",
+        summary.routes_total, policy_name, summary.pass, summary.fail, summary.partial
+    );
+    if stock.is_none() {
+        text.push_str("\nNo stock supplied: the stock check was not evaluated.");
+    }
+    text.push_str(
+        "\nAn audit verdict is not a claim that the synthesis will work in the laboratory.",
+    );
+    ToolOutcome::ok_structured(text, structured)
+}
+
 fn route_diversity(routes: &[Route]) -> f64 {
     if routes.len() < 2 {
         return 0.0;
@@ -1851,6 +1922,56 @@ fn legacy_schema_validate_route() -> Value {
             "route_id": {"type": "string", "description": "A route_id returned earlier in this session by find_routes, plan_with_constraints, find_pareto_routes, validate_route or explain_route. Works on that exact route without searching again; use instead of smiles."}
         },
         "oneOf": [{"required": ["smiles"]}, {"required": ["route_id"]}]
+    })
+}
+
+fn legacy_schema_audit_route() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "route": {"type": "string", "description": "Route-export JSON text from RENKIN, AiZynthFinder, Syntheseus or SynPlanner (not a file path; gzip is not accepted)"},
+            "format": {"type": "string", "description": "auto (default), renkin, interchange, aizynthfinder, syntheseus or synplanner"},
+            "policy": {"type": "string", "description": "informational, standard (default) or strict"},
+            "stock": {"type": "string", "description": "Optional stock as text, one SMILES per line (an optional name may follow). Without it the stock check is not evaluated."}
+        },
+        "required": ["route"]
+    })
+}
+
+fn modern_schema_audit_route() -> Value {
+    json!({
+        "$schema": SCHEMA_2020_12,
+        "type": "object",
+        "properties": {
+            "route": {"type": "string", "description": "Route-export JSON text from RENKIN, AiZynthFinder, Syntheseus or SynPlanner (not a file path; gzip is not accepted)"},
+            "format": {"type": "string", "enum": ["auto", "renkin", "interchange", "aizynthfinder", "syntheseus", "synplanner"], "description": "Default auto"},
+            "policy": {"type": "string", "enum": ["informational", "standard", "strict"], "description": "Default standard; policy never hides a finding, it only changes how the verdict is derived"},
+            "stock": {"type": "string", "description": "Optional stock as text, one SMILES per line (an optional name may follow). Without it the stock check is not evaluated."}
+        },
+        "required": ["route"],
+        "additionalProperties": false
+    })
+}
+
+fn output_schema_audit_route() -> Value {
+    json!({
+        "$schema": SCHEMA_2020_12,
+        "type": "object",
+        "properties": {
+            "summary": {
+                "type": "object",
+                "properties": {
+                    "routes_total": {"type": "integer"},
+                    "pass": {"type": "integer"},
+                    "fail": {"type": "integer"},
+                    "partial": {"type": "integer"}
+                },
+                "required": ["routes_total", "pass", "fail", "partial"]
+            },
+            "routes": {"type": "array", "items": {"type": "object"}},
+            "audit_manifest": {"type": "object"}
+        },
+        "required": ["summary", "routes", "audit_manifest"]
     })
 }
 
@@ -2292,8 +2413,83 @@ mod tests {
                 "plan_with_constraints",
                 "estimate_diversity",
                 "diagnose_failure",
+                // Appended after the original seven so their positions (and
+                // the legacy transcript's indexes) are unchanged.
+                "audit_route",
             ]
         );
+    }
+
+    const AIZYNTH_FIXTURE: &str =
+        include_str!("../../tests/fixtures/aizynthfinder/v4.4.1/single_trees.json");
+
+    fn audit_args(extra: Value) -> Value {
+        let mut args = json!({"route": AIZYNTH_FIXTURE, "format": "aizynthfinder"});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        args
+    }
+
+    #[test]
+    fn audit_route_without_stock_reports_not_evaluated_never_pass() {
+        let out =
+            dispatch_legacy(&json!({"name": "audit_route", "arguments": audit_args(json!({}))}));
+        assert!(!out.is_error, "{}", out.text);
+        let s = out.structured.expect("structured report");
+        assert_eq!(s["summary"]["routes_total"], 3);
+        assert_eq!(s["summary"]["pass"], 0);
+        assert_eq!(s["summary"]["partial"], 3);
+        assert!(out.text.contains("not evaluated"));
+    }
+
+    #[test]
+    fn audit_route_with_stock_matches_the_cli_demo_verdicts() {
+        let stock = include_str!("../../data/building_blocks.smi");
+        let out = dispatch_legacy(
+            &json!({"name": "audit_route", "arguments": audit_args(json!({"stock": stock}))}),
+        );
+        assert!(!out.is_error, "{}", out.text);
+        let s = out.structured.unwrap();
+        // docs/guides/aizynthfinder-audit-demo.md, Step 2.
+        assert_eq!(
+            (s["summary"]["pass"].as_u64(), s["summary"]["fail"].as_u64()),
+            (Some(1), Some(2))
+        );
+    }
+
+    #[test]
+    fn audit_route_rejects_bad_input_without_reading_files() {
+        for args in [
+            json!({"route": "/etc/passwd", "format": "auto"}),
+            json!({"route": "{\"not\": \"a route\"}", "format": "auto"}),
+            audit_args(json!({"policy": "lenient"})),
+            audit_args(json!({"format": "nope"})),
+        ] {
+            let out = dispatch_legacy(&json!({"name": "audit_route", "arguments": args}));
+            assert!(out.is_error, "expected an error for {args}");
+        }
+        // Unknown arguments fail closed, as for every other tool.
+        let out = dispatch_legacy(&json!({
+            "name": "audit_route",
+            "arguments": audit_args(json!({"path": "/tmp/x"}))
+        }));
+        assert!(out.is_error);
+        // `route` is required.
+        let out = dispatch_legacy(&json!({"name": "audit_route", "arguments": {}}));
+        assert!(out.is_error);
+    }
+
+    #[test]
+    fn audit_route_does_not_touch_the_route_store() {
+        let mut store = RouteStore::default();
+        let out = super::dispatch_legacy(
+            &json!({"name": "audit_route", "arguments": audit_args(json!({}))}),
+            &mut store,
+        );
+        assert!(!out.is_error);
+        let lookup = super::handle_validate_route("", &json!({"route_id": "r1"}), &mut store);
+        assert!(lookup.is_error, "audited routes must not become route_ids");
     }
 
     #[test]

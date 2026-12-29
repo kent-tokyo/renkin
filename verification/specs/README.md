@@ -16,4 +16,4 @@ The rule depends on the context, on purpose. Do not unify these.
 | Search result (`search::integrity::route_integrity_defects`) | No defect: the target is already in stock. |
 | Step aggregation (`validation::aggregate_route`) | `validated` (VA06). |
 | Audit of a RENKIN route (`normalize_renkin_route`) or a Syntheseus document | Rejected as `multiple_or_zero_roots`. |
-| Audit of an AiZynthFinder or SynPlanner tree | A single molecule node is accepted as a tree with no steps. |
+| Audit of an AiZynthFinder or SynPlanner tree | A single molecule node is accepted as a tree with no steps. Element accounting is then `not_evaluable`, so the verdict is not `pass` (`partial`, or `fail` under strict). |

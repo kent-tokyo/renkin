@@ -23,5 +23,5 @@ anyhow      = "1"
 sha2        = "0.11"
 # Matches the version already used by the root `renkin` crate -- needed to
 # name `chematic_smarts::find_matches_with_config`'s own return type
-# (`Vec<FxHashMap<usize, AtomIdx>>`) explicitly in `hints.rs`.
+# (`Vec<FxHashMap<usize, AtomIdx>>`) explicitly in the `hints` module.
 rustc-hash  = "2"

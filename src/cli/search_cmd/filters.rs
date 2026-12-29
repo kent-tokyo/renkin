@@ -22,6 +22,7 @@ pub(crate) fn resolve_filters(
 ) -> Result<Filters> {
     let SearchArgs {
         stock_path,
+        stock_add_default,
         coverage_timeout_secs_arg,
         coverage_beam_width_arg,
         time_limit_secs_arg,
@@ -61,6 +62,11 @@ pub(crate) fn resolve_filters(
         } else {
             None
         };
+    if stock_add_default && stock_path.is_none() {
+        bail!(
+            "--stock-add-default requires --stock <path> (it merges the default building blocks into that stock)"
+        );
+    }
     if max_bb_price.is_some() && stock_path.is_none() {
         bail!("--max-bb-price requires --stock <csv> (the price column it filters on)");
     }

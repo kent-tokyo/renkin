@@ -53,7 +53,7 @@ them.
 The default planner currently has 24 hand-crafted rules. Its repository stock
 file contains 402 compounds; installations without that file, and WASM, use a
 compiled-in 152-compound fallback. Supply an explicit stock file when this
-distinction matters to a run.
+distinction matters to a run; see [Default stock](guides/default-stock.md).
 
 ## What an audit report means
 

@@ -19,7 +19,9 @@ RENKIN has two complementary jobs:
 Current release: **v1.0.17**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
 The default planner has 24 hand-crafted rules. Repository-backed runs use the
 402-compound stock file; WASM and installations without that file use a
-compiled-in 152-compound fallback. Supply stock explicitly when it matters.
+compiled-in 152-compound fallback. Supply stock explicitly when it matters, and
+check which one a run used with `renkin stock default-info` or
+`--search-stats` ([details](docs/guides/default-stock.md)).
 
 ## Install
 

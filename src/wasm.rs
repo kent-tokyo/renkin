@@ -567,6 +567,7 @@ pub fn capabilities() -> String {
         "surface": "wasm",
         "network": "never",
         "building_blocks": env.bb_count(),
+        "default_stock": crate::default_stock::describe_default(),
         "reaction_rules": default_rules().len(),
         "search": {
             "stability": "stable",

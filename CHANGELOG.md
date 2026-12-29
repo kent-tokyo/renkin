@@ -10,6 +10,15 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Default stock identity is now visible at run time (no change to which stock is
+  selected). `renkin stock default-info`, `search_stats.stock` (with
+  `--search-stats`), and the `default_stock` block in Python/WASM `capabilities()`
+  and the MCP capability contract report the active source (`file:` or
+  `compiled-in`), unique compound count, and order-independent `content_sha256`
+  of the stock a run used and of each default candidate. See
+  `docs/guides/default-stock.md`; installs without `data/building_blocks.smi`
+  get 152 compounds instead of 402 and solved 2/100 versus 12/100 on the fixed
+  cohort.
 - `renkin-forward`: `PreparedForwardRules` and `predict_products_prepared` compile a
   rule set's forward SMIRKS once. Results are identical to
   `predict_products_detailed`; rule sets above chematic's 2,048-entry shared

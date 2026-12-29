@@ -134,6 +134,16 @@ impl ChemEnv {
         }
     }
 
+    /// Add every identity of `other` to this library (set union). The
+    /// small-molecule-terminal setting of `self` is kept.
+    pub fn merge(&mut self, other: ChemEnv) {
+        for canon in other.canon_set {
+            if self.canon_set.insert(canon) {
+                self.bb_count += 1;
+            }
+        }
+    }
+
     /// Number of building blocks in the library.
     pub fn bb_count(&self) -> usize {
         self.bb_count

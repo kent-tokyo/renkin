@@ -31,6 +31,7 @@ pub(crate) struct SearchArgs {
     pub(crate) bond_index: bool,
     pub(crate) bb_prices_path: Option<String>,
     pub(crate) stock_path: Option<String>,
+    pub(crate) stock_add_default: bool,
     pub(crate) objectives_spec: String,
     pub(crate) constraints_path: Option<String>,
     #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
@@ -107,6 +108,7 @@ impl Default for SearchArgs {
             bond_index: false,
             bb_prices_path: None,
             stock_path: None,
+            stock_add_default: false,
             objectives_spec: "cost:min,success_probability:max,steps:min".to_string(),
             constraints_path: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
@@ -565,6 +567,9 @@ impl SearchArgs {
                     parsed.stock_path =
                         Some(required_flag_value(args, &mut i, "--stock")?.to_owned());
                 }
+                "--stock-add-default" => {
+                    parsed.stock_add_default = true;
+                }
                 "--objectives" => {
                     parsed.objectives_spec =
                         required_flag_value(args, &mut i, "--objectives")?.to_owned();
@@ -619,6 +624,11 @@ impl SearchArgs {
              search_stats.strategy reports; a-star is accepted as an alias. Reporting and \
              validation only -- it never changes which strategy runs\n  \
              --building-blocks  Path to .smi file of commercial starting materials\n  \
+             --stock <path>     Stock CSV/.smi; REPLACES the default building blocks \
+             (data/building_blocks.smi) and --building-blocks. A large vendor sample alone \
+             can lose targets the default stock solves; add --stock-add-default to merge\n  \
+             --stock-add-default  Union the default building blocks (or --building-blocks \
+             when given) into --stock instead of replacing them; requires --stock\n  \
              --templates        Path to extracted SMIRKS templates file (tab-separated)\n  \
              --template-metadata <path>  JSON sidecar of curated evidence keyed by template_id\n  \
              --template-policy-manifest <path>  Hash-pinned ordering-only policy manifest\n  \

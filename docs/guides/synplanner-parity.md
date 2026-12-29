@@ -22,6 +22,18 @@ section below states what RENKIN actually computes.
 
 All new JSON fields are opt-in. Default output does not change.
 
+## Custom stock: `--stock` replaces, `--stock-add-default` merges
+
+`--stock <csv|smi>` **replaces** the default building blocks
+(`data/building_blocks.smi`); it does not add to them. A large vendor sample
+alone can lose targets the default stock solves. Pass `--stock-add-default` to
+take the union of `--stock` and the default building blocks (or of `--stock` and
+`--building-blocks <path>` when that is given). It requires `--stock`.
+
+```bash
+renkin --target "CC(C)CCC(C)C=O" --stock vendor.smi --stock-add-default
+```
+
 ## Small-molecule terminals
 
 ```bash

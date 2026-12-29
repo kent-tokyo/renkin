@@ -26,6 +26,7 @@ pub(crate) fn load_inputs(args: &SearchArgs) -> Result<Inputs> {
         top_templates,
         bb_prices_path,
         stock_path,
+        stock_add_default,
         max_bb_price,
         small_molecule_terminal,
         ..
@@ -47,7 +48,15 @@ pub(crate) fn load_inputs(args: &SearchArgs) -> Result<Inputs> {
         }
         let smiles_owned: Vec<String> = entries.iter().map(|e| e.smiles.clone()).collect();
         let smiles_refs: Vec<&str> = smiles_owned.iter().map(|s| s.as_str()).collect();
-        let stock_env = chem_env::ChemEnv::in_memory(&smiles_refs);
+        let mut stock_env = chem_env::ChemEnv::in_memory(&smiles_refs);
+        if stock_add_default {
+            let default_env = match bb_path {
+                Some(ref bb) => chem_env::ChemEnv::load(bb)?,
+                None => chem_env::ChemEnv::load("data/building_blocks.smi")
+                    .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+            };
+            stock_env.merge(default_env);
+        }
         let prices: std::collections::HashMap<String, f64> = entries
             .into_iter()
             .filter_map(|e| e.price_jpy.map(|p| (e.smiles, p)))

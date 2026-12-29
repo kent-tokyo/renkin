@@ -10,6 +10,10 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `--stock-add-default`: merge the default building blocks (or `--building-blocks`) into
+  `--stock` instead of replacing them. `--stock` alone still replaces the default stock, which
+  can lose targets the default stock solves (a hash-sampled vendor tier solved 0/12 of them);
+  the help text now says so.
 - `renkin-forward`: `PreparedForwardRules` and `predict_products_prepared` compile a
   rule set's forward SMIRKS once. Results are identical to
   `predict_products_detailed`; rule sets above chematic's 2,048-entry shared

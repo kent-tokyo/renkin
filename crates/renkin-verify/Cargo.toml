@@ -1,0 +1,11 @@
+# Verification harness only (verification/README.md). Never published, and no
+# shipped crate may depend on it.
+[package]
+name = "renkin-verify"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+renkin = { path = "../..", default-features = false }

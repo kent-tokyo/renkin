@@ -1,0 +1,257 @@
+-- Model of the verdict logic in src/bridge/audit.rs: `derive_status`, and the
+-- two flags `audit_document_with_policy` computes before calling it.
+--
+-- An audit is a list of items. A gating finding, a failed check, unparseable
+-- reaction steps or a gating parse defect is `failed`; a `not_evaluable` check
+-- is `not_evaluable`; everything else (passed checks, informational findings)
+-- is `clear`.
+--
+-- Nothing here says that a route's chemistry works. These are statements about
+-- how recorded check results are turned into a verdict.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub data Policy : Type 0 where
+  informational standard strict : Policy
+
+pub data Status : Type 0 where
+  pass partial fail : Status
+
+pub data Item : Type 0 where
+  clear failed not_evaluable : Item
+
+abbrev pub is_failed : Item → Bool
+is_failed clear = false
+is_failed failed = true
+is_failed not_evaluable = false
+
+abbrev pub is_ne : Item → Bool
+is_ne clear = false
+is_ne failed = false
+is_ne not_evaluable = true
+
+abbrev pub any : (Item → Bool) → List Item → Bool
+any f [] = false
+any f (x ∷ r) = f x || any f r
+
+-- `derive_status(any_gating, any_not_evaluable, policy)`
+abbrev pub derive : Bool → Bool → Policy → Status
+derive true true informational = partial
+derive true true standard = fail
+derive true true strict = fail
+derive true false informational = partial
+derive true false standard = fail
+derive true false strict = fail
+derive false true informational = partial
+derive false true standard = partial
+derive false true strict = fail
+derive false false informational = pass
+derive false false standard = pass
+derive false false strict = pass
+
+abbrev pub status : Policy → List Item → Status
+status p l = derive (any is_failed l) (any is_ne l) p
+
+-- how bad a verdict is, and how demanding a policy is
+abbrev pub rank : Status → ℕ
+rank pass = 0
+rank partial = 1
+rank fail = 2
+
+abbrev pub strictness : Policy → ℕ
+strictness informational = 0
+strictness standard = 1
+strictness strict = 2
+
+abbrev pub flag : Bool → ℕ
+flag false = 0
+flag true = 1
+
+pub derive-pass : (f n : Bool) (p : Policy) → derive f n p ≡ pass → (f ≡ false) × (n ≡ false)
+derive-pass false false p h = (refl, refl)
+derive-pass true true informational h = absurd (omega (ap rank h))
+derive-pass true true standard h = absurd (omega (ap rank h))
+derive-pass true true strict h = absurd (omega (ap rank h))
+derive-pass true false informational h = absurd (omega (ap rank h))
+derive-pass true false standard h = absurd (omega (ap rank h))
+derive-pass true false strict h = absurd (omega (ap rank h))
+derive-pass false true informational h = absurd (omega (ap rank h))
+derive-pass false true standard h = absurd (omega (ap rank h))
+derive-pass false true strict h = absurd (omega (ap rank h))
+
+-- AU01: with a gating problem anywhere in the list the verdict is never `pass`
+pub au01 : (p : Policy) (l : List Item) → any is_failed l ≡ true → status p l ≢ pass
+au01 p l h e =
+    absurd (omega (ap flag (sym h ∙ (derive-pass (any is_failed l) (any is_ne l) p e).0)))
+
+-- AU02: nor with anything left unevaluated
+pub au02 : (p : Policy) (l : List Item) → any is_ne l ≡ true → status p l ≢ pass
+au02 p l h e =
+    absurd (omega (ap flag (sym h ∙ (derive-pass (any is_failed l) (any is_ne l) p e).1)))
+
+-- AU03: a strict `pass` is a standard `pass` and an informational one
+pub au03-standard : (l : List Item) → status strict l ≡ pass → status standard l ≡ pass
+au03-standard l h =
+    let both : (any is_failed l ≡ false) × (any is_ne l ≡ false) =
+      derive-pass (any is_failed l) (any is_ne l) strict h in
+    ap (λ f. derive f (any is_ne l) standard) both.0 ∙ ap (λ n. derive false n standard) both.1
+
+pub au03-informational : (l : List Item) → status strict l ≡ pass → status informational l ≡ pass
+au03-informational l h =
+    let both : (any is_failed l ≡ false) × (any is_ne l ≡ false) =
+      derive-pass (any is_failed l) (any is_ne l) strict h in
+    ap (λ f. derive f (any is_ne l) informational) both.0
+    ∙ ap (λ n. derive false n informational) both.1
+
+informational-standard : (f n : Bool) → rank (derive f n informational) ≤ rank (derive f n standard)
+informational-standard true true = omega
+informational-standard true false = omega
+informational-standard false true = omega
+informational-standard false false = omega
+
+standard-strict : (f n : Bool) → rank (derive f n standard) ≤ rank (derive f n strict)
+standard-strict true true = omega
+standard-strict true false = omega
+standard-strict false true = omega
+standard-strict false false = omega
+
+derive-policy : (f n : Bool) (p q : Policy) → strictness p ≤ strictness q
+    → rank (derive f n p) ≤ rank (derive f n q)
+derive-policy f n informational informational h = omega
+derive-policy f n informational standard h = informational-standard f n
+derive-policy f n informational strict h =
+    let a : rank (derive f n informational) ≤ rank (derive f n standard) = informational-standard f n in
+    let b : rank (derive f n standard) ≤ rank (derive f n strict) = standard-strict f n in
+    omega (a, b)
+derive-policy f n standard informational h = absurd (omega h)
+derive-policy f n standard standard h = omega
+derive-policy f n standard strict h = standard-strict f n
+derive-policy f n strict informational h = absurd (omega h)
+derive-policy f n strict standard h = absurd (omega h)
+derive-policy f n strict strict h = omega
+
+-- AU04: a stricter policy never gives a better verdict
+pub au04 : (p q : Policy) (l : List Item) → strictness p ≤ strictness q
+    → rank (status p l) ≤ rank (status q l)
+au04 p q l h = derive-policy (any is_failed l) (any is_ne l) p q h
+
+more-failed : (f g n : Bool) (p : Policy) → flag f ≤ flag g
+    → rank (derive f n p) ≤ rank (derive g n p)
+more-failed false false n p h = omega
+more-failed true true n p h = omega
+more-failed true false n p h = absurd (omega h)
+more-failed false true true informational h = omega
+more-failed false true true standard h = omega
+more-failed false true true strict h = omega
+more-failed false true false informational h = omega
+more-failed false true false standard h = omega
+more-failed false true false strict h = omega
+
+more-ne : (f n m : Bool) (p : Policy) → flag n ≤ flag m
+    → rank (derive f n p) ≤ rank (derive f m p)
+more-ne f false false p h = omega
+more-ne f true true p h = omega
+more-ne f true false p h = absurd (omega h)
+more-ne true false true informational h = omega
+more-ne true false true standard h = omega
+more-ne true false true strict h = omega
+more-ne false false true informational h = omega
+more-ne false false true standard h = omega
+more-ne false false true strict h = omega
+
+or-grows : (c d : Bool) → flag d ≤ flag (c || d)
+or-grows false d = omega
+or-grows true false = omega
+or-grows true true = omega
+
+or-mono : (c d e : Bool) → flag d ≤ flag e → flag (c || d) ≤ flag (c || e)
+or-mono false d e h = h
+or-mono true d e h = omega
+
+any-insert : (f : Item → Bool) (x : Item) (a b : List Item)
+    → flag (any f (a ++ b)) ≤ flag (any f (a ++ (x ∷ b)))
+any-insert f x [] b = or-grows (f x) (any f b)
+any-insert f x (y ∷ a) b = or-mono (f y) (any f (a ++ b)) (any f (a ++ (x ∷ b))) (any-insert f x a b)
+
+-- AU05: adding an item, gating or not, anywhere, never improves the verdict
+pub au05 : (p : Policy) (x : Item) (a b : List Item)
+    → rank (status p (a ++ b)) ≤ rank (status p (a ++ (x ∷ b)))
+au05 p x a b =
+    let one : rank (derive (any is_failed (a ++ b)) (any is_ne (a ++ b)) p)
+            ≤ rank (derive (any is_failed (a ++ (x ∷ b))) (any is_ne (a ++ b)) p) =
+      more-failed (any is_failed (a ++ b)) (any is_failed (a ++ (x ∷ b))) (any is_ne (a ++ b)) p
+        (any-insert is_failed x a b) in
+    let two : rank (derive (any is_failed (a ++ (x ∷ b))) (any is_ne (a ++ b)) p)
+            ≤ rank (derive (any is_failed (a ++ (x ∷ b))) (any is_ne (a ++ (x ∷ b))) p) =
+      more-ne (any is_failed (a ++ (x ∷ b))) (any is_ne (a ++ b)) (any is_ne (a ++ (x ∷ b))) p
+        (any-insert is_ne x a b) in
+    omega (one, two)
+
+or-swap : (x y z : Bool) → (x || (y || z)) ≡ (y || (x || z))
+or-swap false false z = refl
+or-swap false true z = refl
+or-swap true false z = refl
+or-swap true true z = refl
+
+any-perm : (f : Item → Bool) {l m : List Item} → Permᴰ l m → any f l ≡ any f m
+any-perm f Permᴰ.nil = refl
+any-perm f (Permᴰ.cons {a = a} {b = b} {l₁ = l₁} e d) =
+    ap (λ x. f x || any f l₁) e ∙ ap (λ t. f b || t) (any-perm f d)
+any-perm f (Permᴰ.swap {a = a} {b = b} {a' = a'} {b' = b'} {l = l} e₁ e₂) =
+    or-swap (f a) (f b) (any f l)
+    ∙ ap (λ x. f x || (f a || any f l)) e₂
+    ∙ ap (λ x. f a' || (f x || any f l)) e₁
+any-perm f (Permᴰ.trans d₁ d₂) = any-perm f d₁ ∙ any-perm f d₂
+
+-- AU06: the order of the items does not matter
+pub au06 : (p : Policy) {l m : List Item} → Permᴰ l m → status p l ≡ status p m
+au06 p {l} {m} d =
+    ap (λ f. derive f (any is_ne l) p) (any-perm is_failed d)
+    ∙ ap (λ n. derive (any is_failed m) n p) (any-perm is_ne d)
+
+-- AU07: under `standard` the verdict keeps "failed" and "not evaluable" apart.
+-- `informational` and `strict` do not, by design: see the witnesses below. (The
+-- report's findings and per-check statuses are policy independent.)
+standard-fail : (f n : Bool) → derive f n standard ≡ fail → f ≡ true
+standard-fail true n h = refl
+standard-fail false true h = absurd (omega (ap rank h))
+standard-fail false false h = absurd (omega (ap rank h))
+
+standard-partial : (f n : Bool) → derive f n standard ≡ partial → (f ≡ false) × (n ≡ true)
+standard-partial false true h = (refl, refl)
+standard-partial true true h = absurd (omega (ap rank h))
+standard-partial true false h = absurd (omega (ap rank h))
+standard-partial false false h = absurd (omega (ap rank h))
+
+pub au07-fail : (l : List Item) → status standard l ≡ fail → any is_failed l ≡ true
+au07-fail l h = standard-fail (any is_failed l) (any is_ne l) h
+
+pub au07-partial : (l : List Item) → status standard l ≡ partial
+    → (any is_failed l ≡ false) × (any is_ne l ≡ true)
+au07-partial l h = standard-partial (any is_failed l) (any is_ne l) h
+
+pub au07-informational-merges : status informational (failed ∷ []) ≡ status informational (not_evaluable ∷ [])
+au07-informational-merges = refl
+
+pub au07-strict-merges : status strict (failed ∷ []) ≡ status strict (not_evaluable ∷ [])
+au07-strict-merges = refl
+
+-- AU08: a route with a gating structural defect is `fail` under `standard` and
+-- `strict` (and by AU01 never `pass`). The premise is needed: an empty list
+-- passes, so a parse failure must report at least one gating defect.
+derive-failed : (f n : Bool) → f ≡ true → (derive f n standard ≡ fail) × (derive f n strict ≡ fail)
+derive-failed true true h = (refl, refl)
+derive-failed true false h = (refl, refl)
+derive-failed false n h = absurd (omega (ap flag h))
+
+pub au08 : (l : List Item) → any is_failed l ≡ true
+    → (status standard l ≡ fail) × (status strict l ≡ fail)
+au08 l h = derive-failed (any is_failed l) (any is_ne l) h
+
+pub au08-premise-needed : (p : Policy) → status p [] ≡ pass
+au08-premise-needed informational = refl
+au08-premise-needed standard = refl
+au08-premise-needed strict = refl

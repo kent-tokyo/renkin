@@ -8,6 +8,13 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Development only: AnTT (Rattle) proofs about models of the audit verdict and
+  step-status rollup logic, checked against the Rust code on generated inputs
+  (`verification/`, `crates/renkin-verify`, `publish = false`). No change to any
+  shipped package; see `verification/specs/` for what is and is not covered.
+
 ## [1.0.18] - 2026-12-29 "Faster Search and Stock Composition"
 
 ### Upgrade notes

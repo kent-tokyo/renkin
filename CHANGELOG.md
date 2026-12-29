@@ -8,6 +8,15 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.18] - 2026-12-29 "Faster Search and Stock Composition"
+
+### Upgrade notes
+
+- `--stock` alone still **replaces** the default building blocks. Pass
+  `--stock-add-default` to merge instead; see *Added*.
+- Routes, candidate counts and `route_digest` are unchanged by this
+  release's performance work (verified by interleaved A/B runs).
+
 ### Added
 
 - `--stock-add-default`: merge the default building blocks (or `--building-blocks`) into
@@ -23,6 +32,35 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every call, so p50 latency drops from 163 ms to 8 ms at 1,500 templates and from
   666 ms to 37 ms at 5,000. `renkin-forward benchmark` uses it, so `elapsed_ms` no
   longer includes rule compilation. Refs #61.
+
+### Changed
+
+- Search is faster with no change to its output. `split_fragments_from_canonical`
+  memoizes standardized fragments in a bounded thread-local map: 70% (policy
+  `disabled`) to 80% (`conservative`) of its calls repeated a fragment already
+  seen for the same target. Interleaved A/B, one thread, 100 targets:
+  `disabled` 23.9s -> 19.9s (-17%), `conservative` 30.1s -> 21.6s (-28%), with
+  identical `route_digest` and candidate counts in both arms.
+- Update the `chematic` facade and optional `chematic-rxn` from 1.2.1 to
+  1.3.17, and the standalone `tools/chemical-space-eval` with them. The
+  deprecated `inchi_*` helpers are replaced by their documented
+  `approximate_inchi*` aliases, so `vendor_stock` keys are unchanged. No
+  route-coverage or search-speed change is claimed without a fixed benchmark
+  cohort.
+- RENKIN's local `sa_score` copy is gone: `chematic::chem::sa_score` measures
+  1.01x against it (500 targets x 20 rounds, identical sums), so the copy no
+  longer pays for itself. `tests/sa_score_parity.rs` still pins the values.
+- `src/main.rs`, `src/chem_env.rs` and the search/candidate modules are split
+  into submodules (`src/cli/`, `src/chem_env/`, `src/search/`). No behaviour
+  change; public paths are unchanged.
+- `search_speed_bench` takes `--ring-context-policy`, so a speed run states
+  the policy it measured.
+
+### Documentation
+
+- Issue #61 (forward prediction): a leakage-safe, train-extracted USPTO-50k
+  baseline, the miss taxonomy behind it, and the template-count versus
+  coverage/latency curve on the validation split.
 
 ## [1.0.17] - 2026-12-12 "MCP Route Selection"
 

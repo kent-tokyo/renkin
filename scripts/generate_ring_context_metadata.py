@@ -156,7 +156,7 @@ def load_local_reaction_rows(path: str) -> list:
 def mapped_bonds(smarts_side: str) -> set:
     """(map_a, map_b) pairs (a < b) for every bond whose both endpoints carry
     an atom map number, parsed via RDKit SMARTS. Mirrors the atom-map-pair
-    keying `mapped_bond_signature` uses in crates/renkin-forward/src/hints.rs,
+    keying `mapped_bond_signature` uses in crates/renkin-forward/src/hints/,
     but only needs presence (not full BondQuery) for this purpose."""
     mol = Chem.MolFromSmarts(smarts_side)
     if mol is None:
@@ -188,7 +188,7 @@ def changed_bonds_for_template(simplified_smirks: str) -> list:
     """Bonds present on the LHS (target-matching) pattern but absent on the
     RHS (precursor-producing) pattern -- the disconnection point a retro
     application makes. Matches `compute_bond_delta`'s "broken" classification
-    in hints.rs, computed directly (no reversal needed: retro SMIRKS's LHS
+    in hints/, computed directly (no reversal needed: retro SMIRKS's LHS
     already matches the target/product side)."""
     if ">>" not in simplified_smirks:
         return []

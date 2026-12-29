@@ -18,12 +18,12 @@
 //!   templates at all (reported unsupported), so there is no concrete
 //!   success to cross-check against; this is a hints-only structural test.
 //! - isotope constraints: covered at the feature-extraction level by
-//!   `hints.rs`'s own unit test
+//!   the `hints` module's own unit test
 //!   (`isotope_and_charge_constraints_are_retained_in_required_features`),
 //!   not re-verified here through a full concrete `run_reactants` pass.
 //!   Stereochemistry/chirality constraints ARE covered here, concretely,
 //!   by `oracle_chiral_partner_constraint` below (plus a feature-extraction
-//!   unit test in `hints.rs`,
+//!   unit test in the `hints` module,
 //!   `chirality_constraint_is_retained_in_required_features`).
 //!
 //! The amine fixtures use concrete H counts rather than a
@@ -31,7 +31,7 @@
 //! N-H bond than the free amine partner (`NH2 -> NH`, or `NH3+ -> NH2+`):
 //! chematic 1.0.2 correctly rejects the former fixtures that retained the
 //! partner H count after adding the aryl-N bond. OR-flattening remains covered
-//! directly by `hints.rs`'s feature-extraction fixtures.
+//! directly by the `hints` module's feature-extraction fixtures.
 
 use renkin::chem_env::{RetroRule, mol_from_smiles};
 use renkin_forward::hints::{

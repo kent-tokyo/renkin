@@ -2987,3 +2987,115 @@ fn reaction_family_fixtures_preserve_suzuki_and_ester_boundaries() {
         "the ester oxygen must never be mislabeled as an Ullmann ether disconnection"
     );
 }
+
+/// Per-molecule constant estimator. With `ConstH(1.0)` h counts one step per
+/// unsolved molecule, a lower bound whenever no step bonus applies.
+struct ConstH(f64);
+impl MoleculeValueEstimator for ConstH {
+    fn estimate_cost(&self, _smiles: &str) -> f64 {
+        self.0
+    }
+}
+
+/// Cost of the cheapest route within the depth cap, found by running to
+/// exhaustion (the frontier empties before any budget stops it).
+fn exhaustive_best_score(target: &str, env: &ChemEnv, rules: &[RetroRule]) -> Option<f64> {
+    let config = SearchConfig {
+        max_depth: 3,
+        max_routes: 5_000,
+        beam_width: 0,
+        max_expansions: Some(20_000),
+        ..Default::default()
+    };
+    let (routes, stats) = find_routes(target, env, rules, &config).unwrap();
+    assert!(
+        !stats.expansion_limit_reached && routes.len() < config.max_routes,
+        "{target}: search was not exhaustive, so its minimum proves nothing"
+    );
+    routes.iter().map(|r| r.score).reduce(f64::min)
+}
+
+fn first_route_score(
+    target: &str,
+    env: &ChemEnv,
+    rules: &[RetroRule],
+    estimator: Option<f64>,
+) -> Option<f64> {
+    let config = SearchConfig {
+        max_depth: 3,
+        max_routes: 1,
+        beam_width: 0,
+        value_estimator: estimator.map(|c| Arc::new(ConstH(c)) as Arc<dyn MoleculeValueEstimator>),
+        ..Default::default()
+    };
+    find_routes(target, env, rules, &config)
+        .unwrap()
+        .0
+        .first()
+        .map(|r| r.score)
+}
+
+/// Small targets against the shipped rules and stock. Two of them
+/// (`COc1ccc(CCN)cc1`, `CCOC(=O)CC(=O)c1ccccc1`) have a cheaper route than the
+/// one default A* returns first; the rest agree.
+const OPTIMALITY_TARGETS: [&str; 8] = [
+    "CC(=O)Oc1ccccc1C(=O)O",
+    "CC(=O)Nc1ccc(O)cc1",
+    "COc1ccc(CCN)cc1",
+    "CC(=O)Nc1ccc(OC)cc1",
+    "CCOC(=O)c1ccc(N)cc1",
+    "CC(=O)OCC",
+    "CN(C)C(=O)c1ccccc1",
+    "CCOC(=O)CC(=O)c1ccccc1",
+];
+
+/// The default heuristic is not admissible (`score::heuristic`), so the first
+/// route A* returns is not always the cheapest. This pins the documented
+/// limitation: if it ever starts passing for these targets, the claim in
+/// `SearchConfig::optimality` should be revisited, not silently relied on.
+#[test]
+fn first_route_is_not_always_the_cheapest() {
+    let env = aspirin_env();
+    let rules = default_rules();
+    let mut worse = 0;
+    for target in OPTIMALITY_TARGETS {
+        let best = exhaustive_best_score(target, &env, &rules).expect("solvable");
+        let first = first_route_score(target, &env, &rules, None).expect("solvable");
+        assert!(
+            first >= best - 1e-9,
+            "{target}: first {first} < best {best}"
+        );
+        if first > best + 1e-9 {
+            worse += 1;
+        }
+    }
+    assert!(worse >= 2, "expected the known suboptimal first routes");
+    assert_eq!(SearchConfig::default().optimality(), "none");
+}
+
+/// With h = 1.0 per unsolved molecule (a lower bound for these rules, which
+/// carry no step bonus) the first route is the exhaustive optimum.
+#[test]
+fn lower_bound_heuristic_matches_exhaustive_search() {
+    let env = aspirin_env();
+    let rules = default_rules();
+    for target in OPTIMALITY_TARGETS {
+        let best = exhaustive_best_score(target, &env, &rules).expect("solvable");
+        let first = first_route_score(target, &env, &rules, Some(1.0)).expect("solvable");
+        assert!(
+            (first - best).abs() < 1e-9,
+            "{target}: first {first} vs exhaustive {best}"
+        );
+    }
+}
+
+#[test]
+fn optimality_label_is_independent_of_strategy() {
+    for beam_width in [0, 50] {
+        let config = SearchConfig {
+            beam_width,
+            ..Default::default()
+        };
+        assert_eq!(config.optimality(), "none");
+    }
+}

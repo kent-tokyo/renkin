@@ -626,7 +626,7 @@ impl SearchArgs {
              --building-blocks  Path to .smi file of commercial starting materials\n  \
              --stock <path>     Stock CSV, or a .smi/.rstock streamed at load (million-row \
              vendor stocks: ~190 s to load 9.5M rows, so compile to .rstock; no prices); REPLACES the default building blocks \
-             (data/building_blocks.smi) and --building-blocks. A large vendor sample alone \
+             (the embedded data/building_blocks.smi) and --building-blocks. A large vendor sample alone \
              can lose targets the default stock solves; add --stock-add-default to merge\n  \
              --stock-add-default  Union the default building blocks (or --building-blocks \
              when given) into --stock instead of replacing them; requires --stock\n  \

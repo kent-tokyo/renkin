@@ -3,7 +3,6 @@
 use crate::cli::required_flag_value;
 use crate::cli::stock::load_stock_csv;
 use anyhow::{Result, bail};
-use renkin::DEFAULT_BUILDING_BLOCKS;
 use renkin::chem_env;
 use renkin::search;
 
@@ -88,8 +87,7 @@ pub(crate) fn run_expand(args: &[String]) -> Result<()> {
     } else {
         match bb_path {
             Some(ref path) => chem_env::ChemEnv::load(path)?,
-            None => chem_env::ChemEnv::load("data/building_blocks.smi")
-                .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+            None => renkin::default_stock::load_default().0,
         }
     };
     let mut rules = chem_env::default_rules();

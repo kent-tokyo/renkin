@@ -5,7 +5,6 @@
 //! and return a [`ToolOutcome`]; [`crate::mcp::protocol`] renders that into
 //! the era-appropriate wire shape.
 
-use crate::DEFAULT_BUILDING_BLOCKS;
 use crate::chem_env::{self, elem_symbols_to_mask};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::coverage_mode;
@@ -495,6 +494,7 @@ pub fn capability_contract() -> Value {
         "stability": "stable",
         "transport": "stdio",
         "network": "never",
+        "default_stock": crate::default_stock::describe_default(),
         "filesystem": {
             "reads_caller_paths": true,
             "writes": false,
@@ -619,8 +619,7 @@ pub fn validate_modern_args(schema: &Value, args: &Value) -> Result<(), String> 
 fn search_engine() -> &'static SearchEngine {
     static ENGINE: OnceLock<SearchEngine> = OnceLock::new();
     ENGINE.get_or_init(|| {
-        let env = chem_env::ChemEnv::load("data/building_blocks.smi")
-            .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS));
+        let env = crate::default_stock::load_default().0;
         let mut rules = chem_env::default_rules();
         // Load whichever template file is available (prefer larger set).
         for path in &[

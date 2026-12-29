@@ -12,15 +12,32 @@ pub fn sa_score(mol: &Molecule) -> f64 {
     chematic::chem::sa_score(mol)
 }
 
-/// h(n): admissible heuristic for remaining synthesis cost.
+/// h(n): ordering heuristic for remaining synthesis cost. **Not admissible.**
 ///
-/// Base: count of non-building-block molecules (each needs ≥ 1 step).
-/// Bonus: SA Score contribution — each unsolved molecule adds a fraction of its
-/// normalized SA Score so that harder molecules are explored later.
+/// Base: count of non-building-block molecules (each needs >= 1 step).
+/// Bonus: SA Score contribution -- each unsolved molecule adds up to 0.5 of
+/// its normalized SA Score so that harder molecules are explored later.
 ///
-/// SA Score range: 1.0 (trivial) → 10.0 (extremely complex).
-/// Normalized: (sa - 1) / 9 → [0, 1]. Weight 0.5 keeps h admissible because
-/// step_cost ≥ 1.0, so total h ≤ 1.5 per unsolved molecule < true cost ≥ 1.0.
+/// Why this cannot be admissible: h charges up to 1.5 per unsolved molecule,
+/// but the true remaining cost of a molecule that is one step from stock is
+/// that single step, `step_cost` in [1.0, 2.0] (and down to 0.8 with a
+/// template/rank bonus). A complex molecule (SA near 10) one cheap step from
+/// stock therefore has h = 1.5 against a true cost of about 1.05. h also
+/// counts a molecule twice when it appears twice in a frontier, although one
+/// expansion removes every copy. Measured on 189 exhaustively searchable
+/// targets (`search::tests::first_route_is_not_always_the_cheapest`), the
+/// first route A\* returns is not the cheapest in 71 of them (38%), by
+/// 0.01-0.11 cost units. Beam search adds pruning on top.
+///
+/// So a returned route's `score` is a heuristic search cost, and "first
+/// route found" is not "lowest-cost route". [`crate::search::SearchConfig::optimality`]
+/// reports this. Making h a lower bound (a constant 1.0 per distinct
+/// unsolved molecule when no step bonus applies) restores the match with
+/// exhaustive search on that sample but costs about 2.8x the expansions, so
+/// it is not the default.
+///
+/// SA Score range: 1.0 (trivial) -> 10.0 (extremely complex).
+/// Normalized: (sa - 1) / 9 -> [0, 1].
 pub fn heuristic(unsolved_mols: &[&Molecule]) -> f64 {
     unsolved_mols
         .iter()

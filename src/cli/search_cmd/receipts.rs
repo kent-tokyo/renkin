@@ -103,6 +103,17 @@ pub(crate) fn build_receipts(
             object.insert("search_elapsed_ms".into(), search_elapsed_ms.into());
             object.insert("routes_returned".into(), routes.len().into());
             object.insert("strategy".into(), config.strategy_name().into());
+            // Which stock this run actually used (count + order-independent
+            // hash), next to what the default would have been, so a result is
+            // reproducible without guessing the install-dependent default.
+            let mut stock = renkin::default_stock::env_identity(env);
+            if let Some(stock) = stock.as_object_mut() {
+                stock.insert(
+                    "default_stock".into(),
+                    renkin::default_stock::describe_default(),
+                );
+            }
+            object.insert("stock".into(), stock);
             if let Some(label) = termination_label {
                 object.insert("termination".into(), label.into());
             }

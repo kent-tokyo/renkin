@@ -379,6 +379,20 @@ impl SearchConfig {
             "beam"
         }
     }
+
+    /// What this configuration guarantees about route cost, as a stable label.
+    ///
+    /// Currently always `"none"`: neither strategy guarantees that the first
+    /// route (or the best of the returned routes) has the lowest `score`.
+    /// `a_star` explores without a beam but its default heuristic is not a
+    /// lower bound on remaining cost (see [`crate::score::heuristic`]);
+    /// `beam` additionally prunes. `strategy_name()` says how the frontier is
+    /// managed, this says what that buys, so they are separate. A future mode
+    /// with a proven lower-bound heuristic would return a different label
+    /// here rather than reuse `"none"`.
+    pub const fn optimality(&self) -> &'static str {
+        "none"
+    }
 }
 
 /// Per-node NN template ranking (Phase D). `None` when no scorer is configured,

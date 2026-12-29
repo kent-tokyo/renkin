@@ -26,7 +26,6 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
-use renkin::DEFAULT_BUILDING_BLOCKS;
 use renkin::chem_env::{ChemEnv, default_rules, load_rules_from_file};
 use renkin::io_limits::read_bounded_text_file;
 use renkin::search::{Route, SearchConfig, SearchEngine, exploration_contract};
@@ -620,8 +619,7 @@ fn cmd_cascade(args: &[String]) -> Result<()> {
 
         let env = match &cfg.building_blocks {
             Some(p) => ChemEnv::load(p)?,
-            None => ChemEnv::load("data/building_blocks.smi")
-                .unwrap_or_else(|_| ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+            None => renkin::default_stock::load_default().0,
         };
 
         let mut rules = default_rules();
@@ -1030,8 +1028,7 @@ fn main() -> Result<()> {
 
     let env = match bb_path {
         Some(ref path) => ChemEnv::load(path)?,
-        None => ChemEnv::load("data/building_blocks.smi")
-            .unwrap_or_else(|_| ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+        None => renkin::default_stock::load_default().0,
     };
 
     let mut rules = default_rules();

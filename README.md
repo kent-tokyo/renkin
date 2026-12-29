@@ -16,7 +16,7 @@ RENKIN has two complementary jobs:
 - **Plan:** search retrosynthetic routes from target SMILES to declared building blocks.
 - **Audit:** apply the same deterministic structural, stock, forward-replay, and provenance checks to routes from RENKIN, AiZynthFinder, Syntheseus, or SynPlanner.
 
-Current release: **v1.0.17**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
+Current release: **v1.0.18**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
 The default planner has 24 hand-crafted rules. Native builds embed the
 402-compound stock file; WASM uses a compiled-in 152-compound set. Supply stock explicitly when it matters, and
 check which one a run used with `renkin stock default-info` or

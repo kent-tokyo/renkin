@@ -8,6 +8,32 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.18] - 2026-12-29 "Faster Search and Stock Composition"
+
+### Upgrade notes
+
+Read these before upgrading a pipeline whose outputs you compare across
+versions. 1.0.17 was prepared but never tagged, so this release also carries
+everything listed under 1.0.17 below.
+
+- **Routes can change on the default stock.** Native builds (CLI `search`,
+  Python, MCP, `expand`, `template`, benchmark) now embed the 402-compound
+  `data/building_blocks.smi` instead of reading it from the working directory
+  and falling back to the compiled-in 152-compound set when it was absent. A
+  run that previously hit that fallback now reaches more targets (2/100
+  versus 12/100 on the fixed cohort). Runs that already had the file in the
+  working directory, and WASM, are unaffected. `renkin stock default-info`
+  and `search_stats.stock` report which stock a run used.
+- `--stock` alone still **replaces** the default building blocks. Pass
+  `--stock-add-default` to merge instead; see *Added*.
+- **RENKIN no longer claims the default search returns the cheapest route.**
+  The SA-based heuristic is not admissible, so A* is not optimal with it
+  (see *Changed*). Nothing about the search changed: routes you got before
+  are the routes you get now. `SearchConfig::optimality()` reports `"none"`
+  for both strategies.
+- Routes, candidate counts and `route_digest` are unchanged by this
+  release's performance work (verified by interleaved A/B runs).
+
 ### Added
 
 - Native defaults (CLI `search`, Python, MCP, `expand`, `template`, benchmark) now embed
@@ -36,6 +62,50 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every call, so p50 latency drops from 163 ms to 8 ms at 1,500 templates and from
   666 ms to 37 ms at 5,000. `renkin-forward benchmark` uses it, so `elapsed_ms` no
   longer includes rule compilation. Refs #61.
+
+- Model manifests can record the chematic fingerprint they were built against
+  (`fingerprint_name` / `fingerprint_version`, both optional): an `nn-scoring`
+  build refuses a manifest whose version differs from the linked chematic, and
+  `renkin-fp --fingerprint-version` prints the value to record. Default
+  behaviour and outputs are unchanged.
+
+### Changed
+
+- The default heuristic is documented as inadmissible, and the "A\* returns the
+  cheapest route" claim is withdrawn. The SA-based `h` charges up to 1.5 per
+  unsolved molecule against a one-step true cost near 1.0, and counts
+  duplicate frontier molecules twice; on 189 exhaustively searchable targets
+  the first A\* route is not the cheapest in 71 of them (38%). Comments and
+  docs now say so, `SearchConfig::optimality()` returns `"none"` for both
+  strategies, and tests pin the known suboptimal first routes and show that a
+  lower-bound heuristic matches exhaustive search. Search behaviour is
+  unchanged.
+- Search is faster with no change to its output. `split_fragments_from_canonical`
+  memoizes standardized fragments in a bounded thread-local map: 70% (policy
+  `disabled`) to 80% (`conservative`) of its calls repeated a fragment already
+  seen for the same target. Interleaved A/B, one thread, 100 targets:
+  `disabled` 23.9s -> 19.9s (-17%), `conservative` 30.1s -> 21.6s (-28%), with
+  identical `route_digest` and candidate counts in both arms.
+- Update the `chematic` facade and optional `chematic-rxn` from 1.2.1 to
+  1.3.17, and the standalone `tools/chemical-space-eval` with them. The
+  deprecated `inchi_*` helpers are replaced by their documented
+  `approximate_inchi*` aliases, so `vendor_stock` keys are unchanged. No
+  route-coverage or search-speed change is claimed without a fixed benchmark
+  cohort.
+- RENKIN's local `sa_score` copy is gone: `chematic::chem::sa_score` measures
+  1.01x against it (500 targets x 20 rounds, identical sums), so the copy no
+  longer pays for itself. `tests/sa_score_parity.rs` still pins the values.
+- `src/main.rs`, `src/chem_env.rs` and the search/candidate modules are split
+  into submodules (`src/cli/`, `src/chem_env/`, `src/search/`). No behaviour
+  change; public paths are unchanged.
+- `search_speed_bench` takes `--ring-context-policy`, so a speed run states
+  the policy it measured.
+
+### Documentation
+
+- Issue #61 (forward prediction): a leakage-safe, train-extracted USPTO-50k
+  baseline, the miss taxonomy behind it, and the template-count versus
+  coverage/latency curve on the validation split.
 
 ## [1.0.17] - 2026-12-12 "MCP Route Selection"
 

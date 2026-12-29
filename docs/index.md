@@ -1,16 +1,19 @@
 ---
-title: "RENKIN: Local Retrosynthesis Planning and Route Audit"
+title: "RENKIN: Audit Retrosynthesis Routes from Any Supported Planner"
 description: "A pure-Rust CASP planner and reproducible local route-audit layer for Python, Rust, CLI, MCP, and WebAssembly."
 ---
 
 # RENKIN
 
-**Plan routes. Audit routes. Keep the evidence local.**
+**Audit routes from other planners. Plan your own. Keep the evidence local.**
 
-RENKIN is a pure-Rust computer-aided synthesis planning (CASP) engine and a
-tool-neutral route-audit layer. It searches from target SMILES to a declared
-stock, then can audit routes from RENKIN, AiZynthFinder, Syntheseus, and
-SynPlanner with the same deterministic checks.
+RENKIN checks routes from AiZynthFinder, Syntheseus, SynPlanner, and RENKIN
+with the same deterministic rules. It is also a pure-Rust computer-aided
+synthesis planning (CASP) engine that searches from target SMILES to a declared
+stock.
+
+[Audit a route from your planner](guides/audit-other-planners.md){ .md-button .md-button--primary }
+[Try an example in the browser](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder){ .md-button }
 
 Current release: **v1.0.18**.
 
@@ -43,7 +46,7 @@ Current release: **v1.0.18**.
 | Job | RENKIN does | Read next |
 | --- | --- | --- |
 | Plan | Searches with bounded A*/beam exploration, rule/template expansion, and declared building-block stock | [Quick start](getting_started/quickstart.md) |
-| Audit | Checks route topology, structure, stock policy, optional forward replay, and evidence receipts | [Audit reproducibility](guides/audit-reproducibility-contract.md) |
+| Audit | Checks route topology, structure, stock policy, optional forward replay, and evidence receipts | [Audit other planners](guides/audit-other-planners.md) |
 
 The core has no C/C++ dependency and is available as a Rust crate, CLI,
 Python package, MCP server, and browser WebAssembly module. Local audit inputs

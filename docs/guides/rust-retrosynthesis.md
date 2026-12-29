@@ -78,6 +78,13 @@ does not match the strategy you expected. It takes the same names
 a reported value can be passed back unchanged; `a-star` is still accepted as
 an alias. The flag never changes which strategy runs.
 
+Neither strategy guarantees the cheapest route: the default heuristic is not a
+lower bound on remaining cost, so the first route A\* returns can cost slightly
+more than another route in the same search (38% of 189 exhaustively searchable
+targets, by 0.01-0.11 cost units; see `score::heuristic`).
+`SearchConfig::optimality()` returns `"none"` for both. `strategy_name()` says
+how the frontier is managed, `optimality()` says what that guarantees.
+
 Route constraints (`SearchConfig::route_constraints`, a
 `renkin::constraints::RouteConstraints`) are checked inside the search, when a
 route has no unsolved molecule left. A rejected route does not take one of the

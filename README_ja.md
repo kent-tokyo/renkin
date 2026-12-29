@@ -15,11 +15,11 @@
 renkin audit-route route.json --stock stock.smi --output human
 ```
 
-[ブラウザで試す](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [監査ガイド（英語）](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/)（対応入力、確認済みバージョン、判定が保証しないこと）
+エージェントは[MCPサーバー](https://kent-tokyo.github.io/renkin/guides/mcp/)の`audit_route`から同じ検査を呼び出せます。[ブラウザで試す](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [監査ガイド（英語）](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/)（対応入力、確認済みバージョン、判定が保証しないこと）
 
 RENKINは、target SMILESから指定したbuilding blockまでのrouteを**探索**することもできます。
 
-現行リリースは **v1.0.18**。CLI、Rust crate、Python、MCP、ブラウザWASMを提供し、core chemistryにC/C++依存はありません。
+現行リリースは **v1.0.19**。CLI、Rust crate、Python、MCP、ブラウザWASMを提供し、core chemistryにC/C++依存はありません。
 標準plannerは24のhand-crafted ruleを持ちます。native buildは402化合物のstockを埋め込み、
 WASMは152化合物のcompiled-in setを使います。stockが重要なrunでは明示的に指定してください
 （[詳細](https://kent-tokyo.github.io/renkin/guides/default-stock/)）。

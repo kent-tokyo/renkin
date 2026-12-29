@@ -12,7 +12,7 @@ codegen-units = 1
 
 [package]
 name = "renkin"
-version = "1.0.18"
+version = "1.0.19"
 edition = "2024"
 authors = ["kent-tokyo <kent-tokyo@users.noreply.github.com>"]
 description = "Audit retrosynthesis routes from AiZynthFinder, Syntheseus, SynPlanner or RENKIN, and plan new ones — pure Rust, WASM, Python"

@@ -19,11 +19,11 @@
 renkin audit-route route.json --stock stock.smi --output human
 ```
 
-[Try it in the browser](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [Audit guide](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/) (inputs, verified versions, and what a verdict does not mean)
+Agents can call the same checks through the [MCP server](https://kent-tokyo.github.io/renkin/guides/mcp/) (`audit_route`). [Try it in the browser](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [Audit guide](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/) (inputs, verified versions, and what a verdict does not mean)
 
 RENKIN also **plans** routes from target SMILES to declared building blocks.
 
-Current release: **v1.0.18**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
+Current release: **v1.0.19**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
 The default planner has 24 hand-crafted rules. Native builds embed the
 402-compound stock file; WASM uses a compiled-in 152-compound set. Supply stock explicitly when it matters, and
 check which one a run used with `renkin stock default-info` or

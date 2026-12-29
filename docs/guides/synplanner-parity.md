@@ -34,6 +34,14 @@ take the union of `--stock` and the default building blocks (or of `--stock` and
 renkin --target "CC(C)CCC(C)C=O" --stock vendor.smi --stock-add-default
 ```
 
+A `--stock` path ending in `.smi` or `.rstock` is streamed at load (rows are
+standardized as they are read) and carries no price column; a `.csv` is read
+whole, with prices, and is the only form `--max-bb-price` accepts. Loading
+dominates for million-row stocks: a 9.5M-row vendor catalogue took about 190 s
+per process against about 3 s to search 100 targets, so compile it once to
+`.rstock` and reuse that. Vendor catalogues are not shipped with RENKIN; check
+the licence of the one you use before redistributing it.
+
 ## Small-molecule terminals
 
 ```bash

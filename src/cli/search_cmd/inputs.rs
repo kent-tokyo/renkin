@@ -33,7 +33,26 @@ pub(crate) fn load_inputs(args: &SearchArgs) -> Result<Inputs> {
     } = args.clone();
     // --stock overrides --building-blocks and --bb-prices
     let mut stock_price_filter: Option<StockPriceFilterReceipt> = None;
-    let (env, bb_price_map) = if let Some(ref path) = stock_path {
+    // A large vendor stock (`.smi`, or a compiled `.rstock`) is streamed by
+    // `ChemEnv::load` instead of being read whole as a priced CSV. Streaming
+    // carries no price column, so `--max-bb-price` keeps the CSV path.
+    let stream_stock = stock_path.as_deref().filter(|path| {
+        max_bb_price.is_none()
+            && (path.to_ascii_lowercase().ends_with(".smi")
+                || path.to_ascii_lowercase().ends_with(".rstock"))
+    });
+    let (env, bb_price_map) = if let Some(path) = stream_stock {
+        let mut stock_env = chem_env::ChemEnv::load(path)?;
+        if stock_add_default {
+            let default_env = match bb_path {
+                Some(ref bb) => chem_env::ChemEnv::load(bb)?,
+                None => chem_env::ChemEnv::load("data/building_blocks.smi")
+                    .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+            };
+            stock_env.merge(default_env);
+        }
+        (stock_env, None)
+    } else if let Some(ref path) = stock_path {
         let mut entries = load_stock_csv(path)?;
         if let Some(cap) = max_bb_price {
             let before = entries.len();

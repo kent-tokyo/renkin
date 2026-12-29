@@ -7,16 +7,18 @@ says which set you get, why, and how to see it from a run.
 
 | Surface | Default stock | Compounds (unique) |
 |---|---|---:|
-| CLI, Python, MCP run from a repository checkout (`data/building_blocks.smi` readable from the working directory) | the repository file | 402 |
-| CLI, Python, MCP run anywhere else (`pip install`, `cargo install`, another working directory) | compiled-in fallback | 152 |
-| WASM / browser / `npm install renkin` | compiled-in set (no filesystem) | 152 |
+| Python, MCP, `expand`, `template`, benchmark | `data/building_blocks.smi` **embedded in the binary** (independent of the working directory) | 402 |
+| CLI `search` (interim, see below) | `data/building_blocks.smi` from the working directory, else the compiled-in set | 402 / 152 |
+| WASM / browser / `npm install renkin` | compiled-in set (no filesystem, size budget) | 152 |
 
-The file is read **relative to the current working directory**; there is no
-warning when it is missing and the fallback is used. The compiled-in set
-exists because WASM cannot read files; the native fallback reuses it so a bare
-install still runs. The two sets are not nested: 48 of the 152 compiled-in
-compounds are not in the file (for example ethylene, benzyl bromide,
-succinyl dichloride).
+Before this change every native surface read the file relative to the working
+directory and silently fell back to the 152-compound compiled-in set when it was
+missing, so a `pip install` or any other working directory solved far fewer
+targets (below). Native defaults are now embedded. CLI `search` still has the
+old resolution until the `--stock`/`--building-blocks` loading rework (#348)
+lands; it will then use the embedded stock too. WASM keeps the smaller set. The
+two sets are not nested: 48 of the 152 compiled-in compounds are not in the file
+(for example ethylene, benzyl bromide, succinyl dichloride).
 
 ## Why it matters
 
@@ -25,7 +27,7 @@ depth 5, beam 100, 10 s per target, single thread, v1.0.17):
 
 | Default stock | Targets with a route |
 |---|---:|
-| repository file (402) | 12 / 100 |
+| repository file / embedded (402) | 12 / 100 |
 | compiled-in (152) | 2 / 100 |
 | both merged (450) | 13 / 100 |
 
@@ -42,6 +44,8 @@ stock (`--building-blocks`, `--stock`) and record its identity.
   same default description.
 - `capabilities()` (Python, WASM) and the MCP capability contract include a
   `default_stock` block.
+
+`working_directory_file` is informational: it is never used as the default.
 
 `content_sha256` is order-independent over the unique canonical stock
 identities, so two runs with the same hash used the same stock.

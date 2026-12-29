@@ -10,8 +10,12 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Default stock identity is now visible at run time (no change to which stock is
-  selected). `renkin stock default-info`, `search_stats.stock` (with
+- Native defaults (Python, MCP, `expand`, `template`, benchmark) now embed
+  `data/building_blocks.smi` (402 compounds) instead of reading it from the
+  working directory and silently falling back to the 152-compound set; on the
+  fixed 100-target cohort that fallback solved 2/100 versus 12/100. WASM keeps
+  the 152 set. CLI `search` follows once #348 lands.
+- Default stock identity is now visible at run time. `renkin stock default-info`, `search_stats.stock` (with
   `--search-stats`), and the `default_stock` block in Python/WASM `capabilities()`
   and the MCP capability contract report the active source (`file:` or
   `compiled-in`), unique compound count, and order-independent `content_sha256`

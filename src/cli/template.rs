@@ -1,7 +1,6 @@
 //! `renkin template`.
 
 use anyhow::Result;
-use renkin::DEFAULT_BUILDING_BLOCKS;
 use renkin::chem_env;
 use renkin::io_limits::read_bounded_text_file;
 use renkin::search::{self, SearchConfig};
@@ -312,8 +311,7 @@ pub(crate) fn template_coverage(args: &[String]) -> Result<()> {
         .map(|l| l.split_whitespace().next().unwrap_or(l).to_string())
         .collect();
 
-    let env = chem_env::ChemEnv::load("data/building_blocks.smi")
-        .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS));
+    let env = renkin::default_stock::load_default().0;
 
     let mut rules = chem_env::default_rules();
     if let Some(path) = templates_path {

@@ -189,6 +189,24 @@ fn audit_cases(cases: &mut Cases, rng: &mut Rng, count: usize) {
         ..Default::default()
     }];
     let mut seen = BTreeSet::new();
+    // Fixed routes in which each source of a flag can stand alone: a random
+    // route rarely has, say, a missing stock as its only open check.
+    let every_smiles: HashSet<String> = SMILES.iter().map(|s| s.to_string()).collect();
+    for root in [one_step(true), one_step(false), leaf("CO", Some(true))] {
+        let document = RouteDocument {
+            source: RouteSource::Renkin,
+            root,
+            step_count_collapsed_edges: 0,
+        };
+        for stock in [Some(&every_smiles), None] {
+            for rules in [Some(&rules[..]), None] {
+                for policy in POLICIES {
+                    let report = audit_document_with_policy(&document, stock, rules, policy);
+                    audit_case(cases, &mut seen, policy, &report);
+                }
+            }
+        }
+    }
     for n in 0..count {
         let root = match n % 4 {
             0 => one_step(rng.below(2) == 0),

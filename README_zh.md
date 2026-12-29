@@ -15,11 +15,11 @@
 renkin audit-route route.json --stock stock.smi --output human
 ```
 
-[在浏览器中试用](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [审计指南（英文）](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/)（支持的输入、已验证版本，以及结论不能说明什么）
+Agent 可通过 [MCP 服务器](https://kent-tokyo.github.io/renkin/guides/mcp/)的 `audit_route` 调用同样的检查。[在浏览器中试用](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [审计指南（英文）](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/)（支持的输入、已验证版本，以及结论不能说明什么）
 
 RENKIN 也能从 target SMILES **规划**到指定 building block 的路线。
 
-当前版本为 **v1.0.18**。提供 CLI、Rust crate、Python、MCP 和浏览器 WASM；核心化学层没有 C/C++ 依赖。
+当前版本为 **v1.0.19**。提供 CLI、Rust crate、Python、MCP 和浏览器 WASM；核心化学层没有 C/C++ 依赖。
 默认 planner 包含 24 条手工规则。native 构建内置 402 个化合物的 stock；WASM 使用内置的
 152 个化合物集合。stock 会影响结论时，请显式指定（[详情](https://kent-tokyo.github.io/renkin/guides/default-stock/)）。
 

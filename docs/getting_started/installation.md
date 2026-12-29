@@ -26,7 +26,7 @@ Add to `Cargo.toml`:
 
 ```toml
 [dependencies]
-renkin = "1.0.18"
+renkin = "1.0.19"
 ```
 
 Or use cargo add:

@@ -15,7 +15,7 @@ stock.
 [Audit a route from your planner](guides/audit-other-planners.md){ .md-button .md-button--primary }
 [Try an example in the browser](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder){ .md-button }
 
-Current release: **v1.0.18**.
+Current release: **v1.0.19**.
 
 ## Start here
 

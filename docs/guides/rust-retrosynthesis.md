@@ -15,7 +15,7 @@ dependencies.
 
 ```toml
 [dependencies]
-renkin = "1.0.18"
+renkin = "1.0.19"
 ```
 
 or

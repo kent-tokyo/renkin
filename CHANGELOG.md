@@ -10,6 +10,7 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Guide "Audit routes from other planners"; the READMEs, docs home page and crate description now lead with route auditing.
 - Development only: AnTT (Rattle) proofs about models of the audit verdict and
   step-status rollup logic, checked against the Rust code on generated inputs
   (`verification/`, `crates/renkin-verify`, `publish = false`). No change to any

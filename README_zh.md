@@ -1,20 +1,27 @@
 # RENKIN
 
-用 Rust 编写、可在本地运行的逆合成规划与路线审计工具。
+**也能审计其他工具生成的逆合成路线。** 用 Rust 编写、可在本地运行的路线审计与逆合成规划工具。
 
 [English](README.md) · [日本語](README_ja.md) · [文档](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/)
 
 [![Rust coverage](https://codecov.io/gh/kent-tokyo/renkin/branch/main/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/kent-tokyo/renkin)
 [![Ask DeepWiki](docs/assets/ask-deepwiki.svg)](https://deepwiki.com/kent-tokyo/renkin)
 
-RENKIN 有两项互补工作：
+## 保留原有的 planner，审计它的路线
 
-- **Planner：** 从 target SMILES 搜索至指定 building block 的逆合成路线。
-- **Bridge：** 用相同的确定性检查审计 RENKIN、AiZynthFinder、Syntheseus 和 SynPlanner 的路线。
+`renkin audit-route` 读取 AiZynthFinder、Syntheseus、SynPlanner 或 RENKIN 的路线，并用同一套确定性规则检查：路线结构、叶节点是否在**您的** stock 中、导出数据带有 atom-mapped reaction 时的 forward replay，以及来源信息。
+
+```bash
+renkin audit-route route.json --stock stock.smi --output human
+```
+
+[在浏览器中试用](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [审计指南（英文）](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/)（支持的输入、已验证版本，以及结论不能说明什么）
+
+RENKIN 也能从 target SMILES **规划**到指定 building block 的路线。
 
 当前版本为 **v1.0.18**。提供 CLI、Rust crate、Python、MCP 和浏览器 WASM；核心化学层没有 C/C++ 依赖。
-默认 planner 包含 24 条手工规则。仓库 stock 文件含 402 个化合物；WASM 和找不到该文件的
-安装环境使用内置的 152 个化合物 fallback。stock 会影响结论时，请显式指定。
+默认 planner 包含 24 条手工规则。native 构建内置 402 个化合物的 stock；WASM 使用内置的
+152 个化合物集合。stock 会影响结论时，请显式指定（[详情](https://kent-tokyo.github.io/renkin/guides/default-stock/)）。
 
 ## 安装
 
@@ -30,12 +37,6 @@ npm install renkin
 
 ```bash
 renkin --target "CC(=O)Oc1ccccc1C(=O)O" --depth 5 --beam-width 100
-```
-
-在本地审计导出的路线：
-
-```bash
-renkin audit-route route.json --format auto --output json
 ```
 
 Python 使用同一引擎：

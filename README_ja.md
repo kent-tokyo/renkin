@@ -1,21 +1,28 @@
 # RENKIN
 
-Rustで実装した、ローカル実行の逆合成計画・route監査ツールです。
+**他ツールが出した逆合成routeも監査できます。** Rustで実装した、ローカル実行のroute監査・逆合成計画ツールです。
 
 [English](README.md) · [中文](README_zh.md) · [ドキュメント](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/)
 
 [![Rust coverage](https://codecov.io/gh/kent-tokyo/renkin/branch/main/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/kent-tokyo/renkin)
 [![Ask DeepWiki](docs/assets/ask-deepwiki.svg)](https://deepwiki.com/kent-tokyo/renkin)
 
-RENKINには2つの役割があります。
+## 使い慣れたplannerはそのまま、routeを監査する
 
-- **Planner**：target SMILESから、指定したbuilding blockまでの逆合成routeを探索します。
-- **Bridge**：RENKIN、AiZynthFinder、Syntheseus、SynPlannerのrouteを、同じ決定論的な検査で監査します。
+`renkin audit-route`は、AiZynthFinder、Syntheseus、SynPlanner、RENKINのrouteを読み込み、同じ決定論的な検査にかけます。route構造、**自分のstock**に対するleaf、exportにatom-mapped reactionがある場合のforward replay、由来情報を確認します。
+
+```bash
+renkin audit-route route.json --stock stock.smi --output human
+```
+
+[ブラウザで試す](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [監査ガイド（英語）](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/)（対応入力、確認済みバージョン、判定が保証しないこと）
+
+RENKINは、target SMILESから指定したbuilding blockまでのrouteを**探索**することもできます。
 
 現行リリースは **v1.0.18**。CLI、Rust crate、Python、MCP、ブラウザWASMを提供し、core chemistryにC/C++依存はありません。
-標準plannerは24のhand-crafted ruleを持ちます。repository内のstock fileは402化合物、
-WASMとfileを見つけられない環境では152化合物のcompiled-in fallbackを使います。stockが
-重要なrunでは明示的に指定してください。
+標準plannerは24のhand-crafted ruleを持ちます。native buildは402化合物のstockを埋め込み、
+WASMは152化合物のcompiled-in setを使います。stockが重要なrunでは明示的に指定してください
+（[詳細](https://kent-tokyo.github.io/renkin/guides/default-stock/)）。
 
 ## インストール
 
@@ -31,12 +38,6 @@ aspirinを探索します。
 
 ```bash
 renkin --target "CC(=O)Oc1ccccc1C(=O)O" --depth 5 --beam-width 100
-```
-
-外部routeをローカルで監査します。
-
-```bash
-renkin audit-route route.json --format auto --output json
 ```
 
 Pythonでも同じengineを呼び出せます。

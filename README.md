@@ -1,6 +1,6 @@
 # RENKIN
 
-Local retrosynthesis planning and route auditing in Rust.
+**Audit retrosynthesis routes, including ones from other planners.** A local route checker and retrosynthesis planner in Rust.
 
 [![CI](https://github.com/kent-tokyo/renkin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kent-tokyo/renkin/actions/workflows/ci.yml)
 [![Rust coverage](https://codecov.io/gh/kent-tokyo/renkin/branch/main/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/kent-tokyo/renkin)
@@ -11,10 +11,17 @@ Local retrosynthesis planning and route auditing in Rust.
 
 [Docs](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/) · [日本語](README_ja.md) · [中文](README_zh.md)
 
-RENKIN has two complementary jobs:
+## Keep your planner, audit its routes
 
-- **Plan:** search retrosynthetic routes from target SMILES to declared building blocks.
-- **Audit:** apply the same deterministic structural, stock, forward-replay, and provenance checks to routes from RENKIN, AiZynthFinder, Syntheseus, or SynPlanner.
+`renkin audit-route` reads routes from AiZynthFinder, Syntheseus, SynPlanner, or RENKIN and checks them with one set of deterministic rules: route structure, leaves against *your* stock, forward replay where the export carries atom-mapped reactions, and provenance.
+
+```bash
+renkin audit-route route.json --stock stock.smi --output human
+```
+
+[Try it in the browser](https://kent-tokyo.github.io/renkin/playground/?demo=aizynthfinder) · [Audit guide](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/) (inputs, verified versions, and what a verdict does not mean)
+
+RENKIN also **plans** routes from target SMILES to declared building blocks.
 
 Current release: **v1.0.18**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
 The default planner has 24 hand-crafted rules. Native builds embed the
@@ -30,18 +37,12 @@ cargo add renkin
 npm install renkin
 ```
 
-## Start in two commands
+## Plan a route
 
 Plan aspirin from the CLI:
 
 ```bash
 renkin --target "CC(=O)Oc1ccccc1C(=O)O" --depth 5 --beam-width 100
-```
-
-Audit an exported route locally:
-
-```bash
-renkin audit-route route.json --format auto --output json
 ```
 
 Python uses the same engine:

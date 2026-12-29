@@ -94,6 +94,7 @@ nav:
       - ASKCOS and Syntheseus Feature Parity: guides/askcos-syntheseus-parity.md
       - SynPlanner Feature Parity: guides/synplanner-parity.md
     - Audit and policy:
+      - Audit Routes from Other Planners: guides/audit-other-planners.md
       - Audit Reproducibility: guides/audit-reproducibility-contract.md
       - Trusted Route Operations: guides/trusted-route-operations.md
       - Private Stock Policy: guides/private-stock-policy.md

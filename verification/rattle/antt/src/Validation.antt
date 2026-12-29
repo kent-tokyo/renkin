@@ -1,0 +1,218 @@
+-- Model of `aggregate_route` (src/validation/mod.rs).
+--
+-- A route with no steps is `validated` here. That is the rule of this function
+-- only: external route normalization has its own rules for zero-step routes
+-- (verification/specs/README.md).
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, Permᴰ, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub data Step : Type 0 where
+  valid invalid unevaluable : Step
+
+pub data Route : Type 0 where
+  validated rejected partially unchecked : Route
+
+abbrev pub is_valid : Step → Bool
+is_valid valid = true
+is_valid invalid = false
+is_valid unevaluable = false
+
+abbrev pub is_invalid : Step → Bool
+is_invalid valid = false
+is_invalid invalid = true
+is_invalid unevaluable = false
+
+abbrev pub is_unevaluable : Step → Bool
+is_unevaluable valid = false
+is_unevaluable invalid = false
+is_unevaluable unevaluable = true
+
+abbrev pub any : (Step → Bool) → List Step → Bool
+any f [] = false
+any f (x ∷ r) = f x || any f r
+
+abbrev pub all : (Step → Bool) → List Step → Bool
+all f [] = true
+all f (x ∷ r) = f x && all f r
+
+-- the three tests of `aggregate_route`, in its order
+abbrev pub pick : Bool → Bool → Bool → Route
+pick true v u = rejected
+pick false true v = validated
+pick false false true = unchecked
+pick false false false = partially
+
+abbrev pub aggregate : List Step → Route
+aggregate l = pick (any is_invalid l) (all is_valid l) (all is_unevaluable l)
+
+abbrev pub code : Route → ℕ
+code validated = 0
+code rejected = 1
+code partially = 2
+code unchecked = 3
+
+abbrev pub flag : Bool → ℕ
+flag false = 0
+flag true = 1
+
+pick-rejected : (i v u : Bool) → pick i v u ≡ rejected → i ≡ true
+pick-rejected true v u h = refl
+pick-rejected false true u h = absurd (omega (ap code h))
+pick-rejected false false true h = absurd (omega (ap code h))
+pick-rejected false false false h = absurd (omega (ap code h))
+
+pick-validated : (i v u : Bool) → pick i v u ≡ validated → v ≡ true
+pick-validated false true u h = refl
+pick-validated true v u h = absurd (omega (ap code h))
+pick-validated false false true h = absurd (omega (ap code h))
+pick-validated false false false h = absurd (omega (ap code h))
+
+pick-unchecked : (i v u : Bool) → pick i v u ≡ unchecked → (v ≡ false) × (u ≡ true)
+pick-unchecked false false true h = (refl, refl)
+pick-unchecked true v u h = absurd (omega (ap code h))
+pick-unchecked false true u h = absurd (omega (ap code h))
+pick-unchecked false false false h = absurd (omega (ap code h))
+
+pick-partially : (i v u : Bool) → pick i v u ≡ partially
+    → (i ≡ false) × (v ≡ false) × (u ≡ false)
+pick-partially false false false h = (refl, refl, refl)
+pick-partially true v u h = absurd (omega (ap code h))
+pick-partially false true u h = absurd (omega (ap code h))
+pick-partially false false true h = absurd (omega (ap code h))
+
+-- VA01: one invalid step, anywhere, decides the route, and only that does
+pub va01 : (l : List Step) → any is_invalid l ≡ true → aggregate l ≡ rejected
+va01 l h = ap (λ i. pick i (all is_valid l) (all is_unevaluable l)) h
+
+pub va01-only : (l : List Step) → aggregate l ≡ rejected → any is_invalid l ≡ true
+va01-only l h = pick-rejected (any is_invalid l) (all is_valid l) (all is_unevaluable l) h
+
+-- VA02: `validated` exactly when every step is valid
+both-true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both-true true true h = (refl, refl)
+both-true true false h = absurd (omega (ap flag h))
+both-true false b h = absurd (omega (ap flag h))
+
+no-invalid : (l : List Step) → all is_valid l ≡ true → any is_invalid l ≡ false
+no-invalid [] h = refl
+no-invalid (valid ∷ r) h = no-invalid r h
+no-invalid (invalid ∷ r) h = absurd (omega (ap flag h))
+no-invalid (unevaluable ∷ r) h = absurd (omega (ap flag h))
+
+pub va02 : (l : List Step) → all is_valid l ≡ true → aggregate l ≡ validated
+va02 l h =
+    ap (λ i. pick i (all is_valid l) (all is_unevaluable l)) (no-invalid l h)
+    ∙ ap (λ v. pick false v (all is_unevaluable l)) h
+
+pub va02-only : (l : List Step) → aggregate l ≡ validated → all is_valid l ≡ true
+va02-only l h = pick-validated (any is_invalid l) (all is_valid l) (all is_unevaluable l) h
+
+-- VA03: `unchecked` exactly for a non-empty list of unevaluable steps
+no-invalid-unevaluable : (l : List Step) → all is_unevaluable l ≡ true → any is_invalid l ≡ false
+no-invalid-unevaluable [] h = refl
+no-invalid-unevaluable (unevaluable ∷ r) h = no-invalid-unevaluable r h
+no-invalid-unevaluable (valid ∷ r) h = absurd (omega (ap flag h))
+no-invalid-unevaluable (invalid ∷ r) h = absurd (omega (ap flag h))
+
+pub va03 : (x : Step) (r : List Step) → all is_unevaluable (x ∷ r) ≡ true
+    → aggregate (x ∷ r) ≡ unchecked
+va03 unevaluable r h =
+    ap (λ i. pick i false (all is_unevaluable r)) (no-invalid-unevaluable r h)
+    ∙ ap (λ u. pick false false u) h
+va03 valid r h = absurd (omega (ap flag h))
+va03 invalid r h = absurd (omega (ap flag h))
+
+pub va03-only : (l : List Step) → aggregate l ≡ unchecked
+    → (all is_valid l ≡ false) × (all is_unevaluable l ≡ true)
+va03-only l h = pick-unchecked (any is_invalid l) (all is_valid l) (all is_unevaluable l) h
+
+-- VA04: `partially` means no invalid step and at least one valid and one unevaluable
+has-valid : (l : List Step) → any is_invalid l ≡ false → all is_unevaluable l ≡ false
+    → any is_valid l ≡ true
+has-valid [] i u = absurd (omega (ap flag u))
+has-valid (valid ∷ r) i u = refl
+has-valid (invalid ∷ r) i u = absurd (omega (ap flag i))
+has-valid (unevaluable ∷ r) i u = has-valid r i u
+
+has-unevaluable : (l : List Step) → any is_invalid l ≡ false → all is_valid l ≡ false
+    → any is_unevaluable l ≡ true
+has-unevaluable [] i v = absurd (omega (ap flag v))
+has-unevaluable (valid ∷ r) i v = has-unevaluable r i v
+has-unevaluable (invalid ∷ r) i v = absurd (omega (ap flag i))
+has-unevaluable (unevaluable ∷ r) i v = refl
+
+mixed : (l : List Step) → any is_invalid l ≡ false → all is_valid l ≡ false
+    → all is_unevaluable l ≡ false → (any is_valid l ≡ true) × (any is_unevaluable l ≡ true)
+mixed l i v u = (has-valid l i u, has-unevaluable l i v)
+
+pub va04-only : (l : List Step) → aggregate l ≡ partially
+    → (any is_invalid l ≡ false) × (any is_valid l ≡ true) × (any is_unevaluable l ≡ true)
+va04-only l h =
+    let t : (any is_invalid l ≡ false) × (all is_valid l ≡ false) × (all is_unevaluable l ≡ false) =
+      pick-partially (any is_invalid l) (all is_valid l) (all is_unevaluable l) h in
+    let m : (any is_valid l ≡ true) × (any is_unevaluable l ≡ true) = mixed l t.0 t.1 t.2 in
+    (t.0, m.0, m.1)
+
+not-all-valid : (l : List Step) → any is_unevaluable l ≡ true → all is_valid l ≡ false
+not-all-valid [] h = absurd (omega (ap flag h))
+not-all-valid (valid ∷ r) h = not-all-valid r h
+not-all-valid (invalid ∷ r) h = refl
+not-all-valid (unevaluable ∷ r) h = refl
+
+not-all-unevaluable : (l : List Step) → any is_valid l ≡ true → all is_unevaluable l ≡ false
+not-all-unevaluable [] h = absurd (omega (ap flag h))
+not-all-unevaluable (valid ∷ r) h = refl
+not-all-unevaluable (invalid ∷ r) h = refl
+not-all-unevaluable (unevaluable ∷ r) h = not-all-unevaluable r h
+
+pub va04 : (l : List Step) → any is_invalid l ≡ false → any is_valid l ≡ true
+    → any is_unevaluable l ≡ true → aggregate l ≡ partially
+va04 l i v u =
+    ap (λ a. pick a (all is_valid l) (all is_unevaluable l)) i
+    ∙ ap (λ b. pick false b (all is_unevaluable l)) (not-all-valid l u)
+    ∙ ap (λ c. pick false false c) (not-all-unevaluable l v)
+
+-- VA05: the order of the steps does not matter
+or-swap : (x y z : Bool) → (x || (y || z)) ≡ (y || (x || z))
+or-swap false false z = refl
+or-swap false true z = refl
+or-swap true false z = refl
+or-swap true true z = refl
+
+and-swap : (x y z : Bool) → (x && (y && z)) ≡ (y && (x && z))
+and-swap false false z = refl
+and-swap false true z = refl
+and-swap true false z = refl
+and-swap true true z = refl
+
+any-perm : (f : Step → Bool) {l m : List Step} → Permᴰ l m → any f l ≡ any f m
+any-perm f Permᴰ.nil = refl
+any-perm f (Permᴰ.cons {a = a} {b = b} {l₁ = l₁} e d) =
+    ap (λ x. f x || any f l₁) e ∙ ap (λ t. f b || t) (any-perm f d)
+any-perm f (Permᴰ.swap {a = a} {b = b} {a' = a'} {b' = b'} {l = l} e₁ e₂) =
+    or-swap (f a) (f b) (any f l)
+    ∙ ap (λ x. f x || (f a || any f l)) e₂
+    ∙ ap (λ x. f a' || (f x || any f l)) e₁
+any-perm f (Permᴰ.trans d₁ d₂) = any-perm f d₁ ∙ any-perm f d₂
+
+all-perm : (f : Step → Bool) {l m : List Step} → Permᴰ l m → all f l ≡ all f m
+all-perm f Permᴰ.nil = refl
+all-perm f (Permᴰ.cons {a = a} {b = b} {l₁ = l₁} e d) =
+    ap (λ x. f x && all f l₁) e ∙ ap (λ t. f b && t) (all-perm f d)
+all-perm f (Permᴰ.swap {a = a} {b = b} {a' = a'} {b' = b'} {l = l} e₁ e₂) =
+    and-swap (f a) (f b) (all f l)
+    ∙ ap (λ x. f x && (f a && all f l)) e₂
+    ∙ ap (λ x. f a' && (f x && all f l)) e₁
+all-perm f (Permᴰ.trans d₁ d₂) = all-perm f d₁ ∙ all-perm f d₂
+
+pub va05 : {l m : List Step} → Permᴰ l m → aggregate l ≡ aggregate m
+va05 {l} {m} d =
+    ap (λ i. pick i (all is_valid l) (all is_unevaluable l)) (any-perm is_invalid d)
+    ∙ ap (λ v. pick (any is_invalid m) v (all is_unevaluable l)) (all-perm is_valid d)
+    ∙ ap (λ u. pick (any is_invalid m) (all is_valid m) u) (all-perm is_unevaluable d)
+
+-- VA06: no steps is `validated` (vacuously)
+pub va06 : aggregate [] ≡ validated
+va06 = refl

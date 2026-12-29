@@ -1120,6 +1120,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "renkin-verify"
+version = "0.0.0"
+dependencies = [
+ "renkin",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

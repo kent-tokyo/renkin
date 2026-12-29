@@ -1,0 +1,17 @@
+-- Compares what Rust computed with the models. Used by the generated `Cases`.
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from renkin.Audit use Item, Policy, Status, rank, status
+use renkin.Validation as V
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub agree_audit : Policy → List Item → Status → Bool
+agree_audit p l got = eqb (rank (status p l)) (rank got)
+
+abbrev pub agree_route : List V.Step → V.Route → Bool
+agree_route l got = eqb (V.code (V.aggregate l)) (V.code got)
+
+abbrev pub rejected_ids : List (ℕ × Bool) → List ℕ
+rejected_ids [] = []
+rejected_ids ((i, ok) ∷ r) = cond ok (rejected_ids r) (i ∷ rejected_ids r)

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/renkin-forward", "crates/renkin-kg"]
+members = [".", "crates/renkin-forward", "crates/renkin-kg", "crates/renkin-verify"]
 resolver = "2"
 
 # The shipped release binary is latency-sensitive: ThinLTO lets LLVM optimize
@@ -51,6 +51,7 @@ exclude       = [
     "data/templates_extracted*.smi.manifest.json",
     ".synplanner-data-v1.6.0/**",
     "benchmarks/**",
+    "verification/**",
 ]
 
 # cargo-binstall: fetch the prebuilt archives that the Release workflow

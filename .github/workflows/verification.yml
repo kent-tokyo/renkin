@@ -1,0 +1,49 @@
+name: Verification (Rattle)
+
+# AnTT proofs and differential check, apart from the main CI.
+# See verification/README.md.
+on:
+  workflow_dispatch:
+  # Runs on main too, so that the built proof checker is cached where every
+  # pull request can read it.
+  push:
+    branches: [main]
+    paths:
+      - src/bridge/**
+      - src/validation/**
+      - crates/renkin-verify/**
+      - verification/**
+      - .github/workflows/verification.yml
+  pull_request:
+    paths:
+      - src/bridge/**
+      - src/validation/**
+      - crates/renkin-verify/**
+      - verification/**
+      - .github/workflows/verification.yml
+
+permissions:
+  contents: read
+
+jobs:
+  rattle:
+    name: AnTT proofs + differential test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache the built proof checker
+        uses: actions/cache@v6
+        id: antt
+        with:
+          path: verification/rattle/.rattle
+          key: rattle-antt-${{ runner.os }}-${{ hashFiles('verification/rattle/RATTLE_COMMIT') }}
+      - name: Build AnTT at the pinned Rattle commit
+        if: steps.antt.outputs.cache-hit != 'true'
+        run: verification/rattle/setup.sh
+      - name: Check the spec catalogue
+        run: python3 verification/scripts/check_specs.py
+      - name: Check the proofs and run the differential test
+        run: verification/rattle/run.sh

@@ -40,7 +40,7 @@ jobs:
           tool: cargo-llvm-cov@0.9.4
           fallback: none
       - name: Test the native Rust workspace and produce LCOV
-        run: cargo llvm-cov --workspace --lib --bins --tests --lcov --output-path target/lcov.info -- --quiet
+        run: cargo llvm-cov --workspace --exclude renkin-verify --lib --bins --tests --lcov --output-path target/lcov.info -- --quiet
       - name: Enforce the line-coverage floor on the report uploaded to Codecov
         # Single source of truth for the floor: the --fail-under-lines flag
         # was dropped from the command above so the measured percentage is

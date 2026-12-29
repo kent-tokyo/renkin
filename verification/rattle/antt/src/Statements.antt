@@ -1,0 +1,87 @@
+-- The main theorems, written out again. A proof file that weakens one of them
+-- no longer type-checks here, so a change of statement shows up in this file.
+from Prim.Native.Nat use ◌≤◌
+from renkin.Audit use
+    Item, Policy, any, au01, au02, au03-informational, au03-standard, au04, au05, au06,
+    au07-fail, au07-informational-merges, au07-partial, au07-strict-merges, au08, au08-premise-needed,
+    fail, failed, informational, is_failed, is_ne, not_evaluable, partial, pass, rank, standard,
+    status, strict, strictness
+use renkin.Validation as V
+from std.Bool use false, true
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+s-au01 : (p : Policy) (l : List Item) → any is_failed l ≡ true → status p l ≢ pass
+s-au01 = au01
+
+s-au02 : (p : Policy) (l : List Item) → any is_ne l ≡ true → status p l ≢ pass
+s-au02 = au02
+
+s-au03-standard : (l : List Item) → status strict l ≡ pass → status standard l ≡ pass
+s-au03-standard = au03-standard
+
+s-au03-informational : (l : List Item) → status strict l ≡ pass → status informational l ≡ pass
+s-au03-informational = au03-informational
+
+s-au04 : (p q : Policy) (l : List Item) → strictness p ≤ strictness q → rank (status p l) ≤ rank (status q l)
+s-au04 = au04
+
+s-au05 : (p : Policy) (x : Item) (a b : List Item) → rank (status p (a ++ b)) ≤ rank (status p (a ++ (x ∷ b)))
+s-au05 = au05
+
+s-au06 : (p : Policy) {l m : List Item} → Permᴰ l m → status p l ≡ status p m
+s-au06 = au06
+
+s-au07-fail : (l : List Item) → status standard l ≡ fail → any is_failed l ≡ true
+s-au07-fail = au07-fail
+
+s-au07-partial : (l : List Item) → status standard l ≡ partial
+    → (any is_failed l ≡ false) × (any is_ne l ≡ true)
+s-au07-partial = au07-partial
+
+s-au07-informational-merges : status informational (failed ∷ []) ≡ status informational (not_evaluable ∷ [])
+s-au07-informational-merges = au07-informational-merges
+
+s-au07-strict-merges : status strict (failed ∷ []) ≡ status strict (not_evaluable ∷ [])
+s-au07-strict-merges = au07-strict-merges
+
+s-au08 : (l : List Item) → any is_failed l ≡ true → (status standard l ≡ fail) × (status strict l ≡ fail)
+s-au08 = au08
+
+s-au08-premise-needed : (p : Policy) → status p [] ≡ pass
+s-au08-premise-needed = au08-premise-needed
+
+s-va01 : (l : List V.Step) → V.any V.is_invalid l ≡ true → V.aggregate l ≡ V.rejected
+s-va01 = V.va01
+
+s-va01-only : (l : List V.Step) → V.aggregate l ≡ V.rejected → V.any V.is_invalid l ≡ true
+s-va01-only = V.va01-only
+
+s-va02 : (l : List V.Step) → V.all V.is_valid l ≡ true → V.aggregate l ≡ V.validated
+s-va02 = V.va02
+
+s-va02-only : (l : List V.Step) → V.aggregate l ≡ V.validated → V.all V.is_valid l ≡ true
+s-va02-only = V.va02-only
+
+s-va03 : (x : V.Step) (r : List V.Step) → V.all V.is_unevaluable (x ∷ r) ≡ true
+    → V.aggregate (x ∷ r) ≡ V.unchecked
+s-va03 = V.va03
+
+s-va03-only : (l : List V.Step) → V.aggregate l ≡ V.unchecked
+    → (V.all V.is_valid l ≡ false) × (V.all V.is_unevaluable l ≡ true)
+s-va03-only = V.va03-only
+
+s-va04 : (l : List V.Step) → V.any V.is_invalid l ≡ false → V.any V.is_valid l ≡ true
+    → V.any V.is_unevaluable l ≡ true → V.aggregate l ≡ V.partially
+s-va04 = V.va04
+
+s-va04-only : (l : List V.Step) → V.aggregate l ≡ V.partially
+    → (V.any V.is_invalid l ≡ false) × (V.any V.is_valid l ≡ true) × (V.any V.is_unevaluable l ≡ true)
+s-va04-only = V.va04-only
+
+s-va05 : {l m : List V.Step} → Permᴰ l m → V.aggregate l ≡ V.aggregate m
+s-va05 = V.va05
+
+s-va06 : V.aggregate [] ≡ V.validated
+s-va06 = V.va06

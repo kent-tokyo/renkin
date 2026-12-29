@@ -1,0 +1,170 @@
+{
+  "spec_version": "1.0.0",
+  "checker": {
+    "name": "Rattle AnTT",
+    "commit_file": "verification/rattle/RATTLE_COMMIT"
+  },
+  "level": "Proved about a model in AnTT; the Rust code is compared with the model on generated inputs. No theorem is about the Rust code itself.",
+  "assumptions": [
+    "The AnTT kernel and its `nat` native extension are correct (Rattle is a research preview with known holes).",
+    "The mapping from an audit report to model items (crates/renkin-verify/src/main.rs, `items`) is faithful.",
+    "Every parse failure reports at least one gating defect (needed for AU08; true of the normalizers in src/bridge, not enforced by the ParseOutcome type)."
+  ],
+  "not_covered": [
+    "Whether a reaction works chemically or experimentally.",
+    "Whether each individual check (stock match, element accounting, forward replay, step validation) gives the right answer.",
+    "Route graph structure (cycles, roots, references), normalization of external formats, ranking and search.",
+    "Molecule representation and chemistry calculations (chematic's scope)."
+  ],
+  "properties": [
+    {
+      "id": "AU01",
+      "declarations": [
+        "au01"
+      ],
+      "claim": "An audit item list containing a gating problem never gets `pass`, under any policy.",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "AU02",
+      "declarations": [
+        "au02"
+      ],
+      "claim": "A list containing a not_evaluable check never gets `pass`, under any policy.",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "AU03",
+      "declarations": [
+        "au03-standard",
+        "au03-informational"
+      ],
+      "claim": "`pass` under strict implies `pass` under standard and informational.",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "AU04",
+      "declarations": [
+        "au04"
+      ],
+      "claim": "A stricter policy never gives a better verdict (pass < partial < fail).",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "AU05",
+      "declarations": [
+        "au05"
+      ],
+      "claim": "Adding any item anywhere never improves the verdict.",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "AU06",
+      "declarations": [
+        "au06"
+      ],
+      "claim": "Permuting the items does not change the verdict.",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "AU07",
+      "declarations": [
+        "au07-fail",
+        "au07-partial",
+        "au07-informational-merges",
+        "au07-strict-merges"
+      ],
+      "claim": "Under standard, `fail` means a failure and `partial` means only not_evaluable. Informational and strict give failed and not_evaluable the same verdict, by design.",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "AU08",
+      "declarations": [
+        "au08",
+        "au08-premise-needed"
+      ],
+      "claim": "A list with a gating defect is `fail` under standard and strict. An empty list is `pass`, so a parse failure must carry a gating defect.",
+      "rust": [
+        "src/bridge/audit.rs"
+      ]
+    },
+    {
+      "id": "VA01",
+      "declarations": [
+        "va01",
+        "va01-only"
+      ],
+      "claim": "The route is `invalid` exactly when some step is invalid.",
+      "rust": [
+        "src/validation/mod.rs"
+      ]
+    },
+    {
+      "id": "VA02",
+      "declarations": [
+        "va02",
+        "va02-only"
+      ],
+      "claim": "The route is `validated` exactly when every step is valid.",
+      "rust": [
+        "src/validation/mod.rs"
+      ]
+    },
+    {
+      "id": "VA03",
+      "declarations": [
+        "va03",
+        "va03-only"
+      ],
+      "claim": "A non-empty list of not_evaluable steps is `not_evaluable`, and that verdict means every step is.",
+      "rust": [
+        "src/validation/mod.rs"
+      ]
+    },
+    {
+      "id": "VA04",
+      "declarations": [
+        "va04",
+        "va04-only"
+      ],
+      "claim": "`partially_validated` exactly when there is no invalid step and both valid and not_evaluable steps.",
+      "rust": [
+        "src/validation/mod.rs"
+      ]
+    },
+    {
+      "id": "VA05",
+      "declarations": [
+        "va05"
+      ],
+      "claim": "Permuting the steps does not change the route status.",
+      "rust": [
+        "src/validation/mod.rs"
+      ]
+    },
+    {
+      "id": "VA06",
+      "declarations": [
+        "va06"
+      ],
+      "claim": "A list of no steps is `validated`.",
+      "rust": [
+        "src/validation/mod.rs"
+      ]
+    }
+  ]
+}

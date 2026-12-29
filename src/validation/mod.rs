@@ -158,6 +158,40 @@ mod tests {
         assert_eq!(aggregate_route(&[]), RouteValidationStatus::Validated);
     }
 
+    /// Every step list up to 12 steps (797,161 of them) against the rollup
+    /// table stated by counting. `verification/rattle` proves the same table
+    /// for every finite length on a model of this function.
+    #[test]
+    fn aggregate_route_matches_the_table_for_every_list_up_to_12_steps() {
+        const ALL: [StepValidationStatus; 3] = [Valid, Invalid, NotEvaluable];
+        let mut checked = 0u32;
+        for len in 0..=12u32 {
+            for code in 0..3usize.pow(len) {
+                let mut rest = code;
+                let statuses: Vec<_> = (0..len)
+                    .map(|_| {
+                        let status = ALL[rest % 3];
+                        rest /= 3;
+                        status
+                    })
+                    .collect();
+                let count = |x| statuses.iter().filter(|&&s| s == x).count();
+                let expected = if count(Invalid) > 0 {
+                    RouteValidationStatus::Invalid
+                } else if count(Valid) == statuses.len() {
+                    RouteValidationStatus::Validated
+                } else if count(NotEvaluable) == statuses.len() {
+                    RouteValidationStatus::NotEvaluable
+                } else {
+                    RouteValidationStatus::PartiallyValidated
+                };
+                assert_eq!(aggregate_route(&statuses), expected, "{statuses:?}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 797_161);
+    }
+
     // ── SMIRKS-based rule path is unchanged by this refactor ────────────────
     fn step(rule: &str, target: &str, precursors: &[&str]) -> ReactionStep {
         ReactionStep {

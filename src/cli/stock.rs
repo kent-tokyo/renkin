@@ -75,6 +75,13 @@ pub(crate) fn run_stock(args: &[String]) -> Result<()> {
     match cmd {
         "import" => stock_import_cli(&args[1..])?,
         "compile" => stock_compile_cli(&args[1..])?,
+        "default-info" => {
+            // Which default stock this process resolves, and its identity.
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&renkin::default_stock::describe_default())?
+            );
+        }
         "stats" => {
             let path = args.get(1).map(|s| s.as_str()).unwrap_or("data/stock.csv");
             let entries = load_stock_csv(path)?;
@@ -191,7 +198,7 @@ pub(crate) fn run_stock(args: &[String]) -> Result<()> {
         }
         _ => {
             println!(
-                "Usage: renkin stock <import|compile|stats|validate|coverage|vendor-index|vendor-match> [args...]"
+                "Usage: renkin stock <import|compile|default-info|stats|validate|coverage|vendor-index|vendor-match> [args...]"
             );
             println!("  import --input <in.smi> --output <out.smi> --manifest <out.manifest.json>");
             println!(
@@ -205,6 +212,9 @@ pub(crate) fn run_stock(args: &[String]) -> Result<()> {
             );
             println!(
                 "                                      — compile an integrity-checked fast-load snapshot"
+            );
+            println!(
+                "  default-info                      — which default stock this process resolves (source, count, sha256)"
             );
             println!("  stats <file.csv>                  — summary statistics");
             println!("  validate <file.csv>               — check SMILES validity");

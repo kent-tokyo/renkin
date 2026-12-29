@@ -48,6 +48,7 @@ pub fn capabilities_py() -> PyResult<String> {
         "surface": "python",
         "version": env!("CARGO_PKG_VERSION"),
         "network": "never",
+        "default_stock": crate::default_stock::describe_default(),
         "filesystem": {
             "reads_caller_paths": true,
             "writes": false,
@@ -675,8 +676,7 @@ pub fn find_routes_py(
             let refs: Vec<&str> = bbs.iter().map(|s| s.as_str()).collect();
             ChemEnv::in_memory(&refs)
         }
-        None => ChemEnv::load("data/building_blocks.smi")
-            .unwrap_or_else(|_| ChemEnv::in_memory(crate::DEFAULT_BUILDING_BLOCKS)),
+        None => crate::default_stock::load_default().0,
     };
     let env = match small_molecule_terminal {
         Some(max_heavy_atoms) => env.with_small_molecule_terminal(max_heavy_atoms),
@@ -1215,8 +1215,7 @@ pub fn expand_py(
             let refs: Vec<&str> = list.iter().map(String::as_str).collect();
             ChemEnv::in_memory(&refs)
         }
-        None => ChemEnv::load("data/building_blocks.smi")
-            .unwrap_or_else(|_| ChemEnv::in_memory(crate::DEFAULT_BUILDING_BLOCKS)),
+        None => crate::default_stock::load_default().0,
     };
     let mut rules = crate::chem_env::default_rules();
     if let Some(path) = templates_path {

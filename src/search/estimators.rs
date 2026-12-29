@@ -66,8 +66,9 @@ impl MoleculeValueEstimator for ValueModelEstimatorAdapter {
     }
 }
 
-/// Default estimator: SA Score-based heuristic (h ∈ [1.0, 1.5] per unsolved molecule).
-/// Admissible because step_cost ≥ 1.0 per step, so h ≤ 1.5 < true cost.
+/// Default estimator: SA Score-based heuristic (h in [1.0, 1.5] per unsolved
+/// molecule). An ordering heuristic, **not** admissible: a molecule one step
+/// from stock costs about 1.0, below its h. See [`crate::score::heuristic`].
 pub struct SaScoreEstimator;
 
 impl MoleculeValueEstimator for SaScoreEstimator {

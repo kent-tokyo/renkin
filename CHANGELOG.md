@@ -12,13 +12,43 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Upgrade notes
 
+Read these before upgrading a pipeline whose outputs you compare across
+versions. 1.0.17 was prepared but never tagged, so this release also carries
+everything listed under 1.0.17 below.
+
+- **Routes can change on the default stock.** Native builds (CLI `search`,
+  Python, MCP, `expand`, `template`, benchmark) now embed the 402-compound
+  `data/building_blocks.smi` instead of reading it from the working directory
+  and falling back to the compiled-in 152-compound set when it was absent. A
+  run that previously hit that fallback now reaches more targets (2/100
+  versus 12/100 on the fixed cohort). Runs that already had the file in the
+  working directory, and WASM, are unaffected. `renkin stock default-info`
+  and `search_stats.stock` report which stock a run used.
 - `--stock` alone still **replaces** the default building blocks. Pass
   `--stock-add-default` to merge instead; see *Added*.
+- **RENKIN no longer claims the default search returns the cheapest route.**
+  The SA-based heuristic is not admissible, so A* is not optimal with it
+  (see *Changed*). Nothing about the search changed: routes you got before
+  are the routes you get now. `SearchConfig::optimality()` reports `"none"`
+  for both strategies.
 - Routes, candidate counts and `route_digest` are unchanged by this
   release's performance work (verified by interleaved A/B runs).
 
 ### Added
 
+- Native defaults (CLI `search`, Python, MCP, `expand`, `template`, benchmark) now embed
+  `data/building_blocks.smi` (402 compounds) instead of reading it from the
+  working directory and silently falling back to the 152-compound set; on the
+  fixed 100-target cohort that fallback solved 2/100 versus 12/100. WASM keeps
+  the 152 set.
+- Default stock identity is now visible at run time. `renkin stock default-info`, `search_stats.stock` (with
+  `--search-stats`), and the `default_stock` block in Python/WASM `capabilities()`
+  and the MCP capability contract report the active source (`file:` or
+  `compiled-in`), unique compound count, and order-independent `content_sha256`
+  of the stock a run used and of each default candidate. See
+  `docs/guides/default-stock.md`; installs without `data/building_blocks.smi`
+  get 152 compounds instead of 402 and solved 2/100 versus 12/100 on the fixed
+  cohort.
 - `--stock-add-default`: merge the default building blocks (or `--building-blocks`) into
   `--stock` instead of replacing them. `--stock` alone still replaces the default stock, which
   can lose targets the default stock solves (a hash-sampled vendor tier solved 0/12 of them);
@@ -33,8 +63,23 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   666 ms to 37 ms at 5,000. `renkin-forward benchmark` uses it, so `elapsed_ms` no
   longer includes rule compilation. Refs #61.
 
+- Model manifests can record the chematic fingerprint they were built against
+  (`fingerprint_name` / `fingerprint_version`, both optional): an `nn-scoring`
+  build refuses a manifest whose version differs from the linked chematic, and
+  `renkin-fp --fingerprint-version` prints the value to record. Default
+  behaviour and outputs are unchanged.
+
 ### Changed
 
+- The default heuristic is documented as inadmissible, and the "A\* returns the
+  cheapest route" claim is withdrawn. The SA-based `h` charges up to 1.5 per
+  unsolved molecule against a one-step true cost near 1.0, and counts
+  duplicate frontier molecules twice; on 189 exhaustively searchable targets
+  the first A\* route is not the cheapest in 71 of them (38%). Comments and
+  docs now say so, `SearchConfig::optimality()` returns `"none"` for both
+  strategies, and tests pin the known suboptimal first routes and show that a
+  lower-bound heuristic matches exhaustive search. Search behaviour is
+  unchanged.
 - Search is faster with no change to its output. `split_fragments_from_canonical`
   memoizes standardized fragments in a bounded thread-local map: 70% (policy
   `disabled`) to 80% (`conservative`) of its calls repeated a fragment already

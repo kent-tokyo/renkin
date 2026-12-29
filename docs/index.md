@@ -50,10 +50,9 @@ Python package, MCP server, and browser WebAssembly module. Local audit inputs
 and private-stock policies stay local unless an operator deliberately exports
 them.
 
-The default planner currently has 24 hand-crafted rules. Its repository stock
-file contains 402 compounds; installations without that file, and WASM, use a
-compiled-in 152-compound fallback. Supply an explicit stock file when this
-distinction matters to a run.
+The default planner currently has 24 hand-crafted rules. Native builds embed a
+402-compound stock; WASM uses a compiled-in 152-compound set. Supply an explicit stock file when this
+distinction matters to a run; see [Default stock](guides/default-stock.md).
 
 ## What an audit report means
 

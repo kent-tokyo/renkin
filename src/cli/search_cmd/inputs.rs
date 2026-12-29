@@ -5,7 +5,6 @@ use super::output::StockPriceFilterReceipt;
 use crate::cli::load_prices;
 use crate::cli::stock::load_stock_csv;
 use anyhow::Result;
-use renkin::DEFAULT_BUILDING_BLOCKS;
 use renkin::chem_env;
 
 /// Stock, templates and template metadata loaded from disk.
@@ -46,8 +45,7 @@ pub(crate) fn load_inputs(args: &SearchArgs) -> Result<Inputs> {
         if stock_add_default {
             let default_env = match bb_path {
                 Some(ref bb) => chem_env::ChemEnv::load(bb)?,
-                None => chem_env::ChemEnv::load("data/building_blocks.smi")
-                    .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+                None => renkin::default_stock::load_default().0,
             };
             stock_env.merge(default_env);
         }
@@ -71,8 +69,7 @@ pub(crate) fn load_inputs(args: &SearchArgs) -> Result<Inputs> {
         if stock_add_default {
             let default_env = match bb_path {
                 Some(ref bb) => chem_env::ChemEnv::load(bb)?,
-                None => chem_env::ChemEnv::load("data/building_blocks.smi")
-                    .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+                None => renkin::default_stock::load_default().0,
             };
             stock_env.merge(default_env);
         }
@@ -84,8 +81,7 @@ pub(crate) fn load_inputs(args: &SearchArgs) -> Result<Inputs> {
     } else {
         let env = match bb_path {
             Some(ref path) => chem_env::ChemEnv::load(path)?,
-            None => chem_env::ChemEnv::load("data/building_blocks.smi")
-                .unwrap_or_else(|_| chem_env::ChemEnv::in_memory(DEFAULT_BUILDING_BLOCKS)),
+            None => renkin::default_stock::load_default().0,
         };
         let prices = bb_prices_path.as_deref().map(load_prices).transpose()?;
         (env, prices)

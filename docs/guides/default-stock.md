@@ -7,16 +7,13 @@ says which set you get, why, and how to see it from a run.
 
 | Surface | Default stock | Compounds (unique) |
 |---|---|---:|
-| Python, MCP, `expand`, `template`, benchmark | `data/building_blocks.smi` **embedded in the binary** (independent of the working directory) | 402 |
-| CLI `search` (interim, see below) | `data/building_blocks.smi` from the working directory, else the compiled-in set | 402 / 152 |
+| CLI `search`, Python, MCP, `expand`, `template`, benchmark | `data/building_blocks.smi` **embedded in the binary** (independent of the working directory) | 402 |
 | WASM / browser / `npm install renkin` | compiled-in set (no filesystem, size budget) | 152 |
 
 Before this change every native surface read the file relative to the working
 directory and silently fell back to the 152-compound compiled-in set when it was
 missing, so a `pip install` or any other working directory solved far fewer
-targets (below). Native defaults are now embedded. CLI `search` still has the
-old resolution until the `--stock`/`--building-blocks` loading rework (#348)
-lands; it will then use the embedded stock too. WASM keeps the smaller set. The
+targets (below). Native defaults are now embedded. WASM keeps the smaller set. The
 two sets are not nested: 48 of the 152 compiled-in compounds are not in the file
 (for example ethylene, benzyl bromide, succinyl dichloride).
 

@@ -10,11 +10,11 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Native defaults (Python, MCP, `expand`, `template`, benchmark) now embed
+- Native defaults (CLI `search`, Python, MCP, `expand`, `template`, benchmark) now embed
   `data/building_blocks.smi` (402 compounds) instead of reading it from the
   working directory and silently falling back to the 152-compound set; on the
   fixed 100-target cohort that fallback solved 2/100 versus 12/100. WASM keeps
-  the 152 set. CLI `search` follows once #348 lands.
+  the 152 set.
 - Default stock identity is now visible at run time. `renkin stock default-info`, `search_stats.stock` (with
   `--search-stats`), and the `default_stock` block in Python/WASM `capabilities()`
   and the MCP capability contract report the active source (`file:` or
@@ -23,6 +23,12 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/guides/default-stock.md`; installs without `data/building_blocks.smi`
   get 152 compounds instead of 402 and solved 2/100 versus 12/100 on the fixed
   cohort.
+- `--stock-add-default`: merge the default building blocks (or `--building-blocks`) into
+  `--stock` instead of replacing them. `--stock` alone still replaces the default stock, which
+  can lose targets the default stock solves (a hash-sampled vendor tier solved 0/12 of them);
+  the help text now says so.
+- `--stock` accepts a `.smi` or `.rstock` path and streams it at load (no price column) instead of
+  reading it whole as a CSV; `--max-bb-price` keeps the CSV path.
 - `renkin-forward`: `PreparedForwardRules` and `predict_products_prepared` compile a
   rule set's forward SMIRKS once. Results are identical to
   `predict_products_detailed`; rule sets above chematic's 2,048-entry shared

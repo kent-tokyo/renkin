@@ -1,3 +1,7 @@
+---
+description: "RENKIN equivalents of common AiZynthFinder options, and where the behaviour differs."
+---
+
 # AiZynthFinder feature parity
 
 This page maps common [AiZynthFinder](https://github.com/MolecularAI/aizynthfinder)

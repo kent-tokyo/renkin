@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <link rel="alternate" type="text/plain" href="{{ config.site_url }}llms.txt" title="llms.txt">
+  {% if page and page.is_homepage %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "RENKIN",
+    "description": "Open-source tool that audits retrosynthesis routes from AiZynthFinder, Syntheseus, SynPlanner or RENKIN, and plans new ones.",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS, Windows, WebAssembly",
+    "url": "https://renkin.dev/",
+    "softwareHelp": "{{ config.site_url }}",
+    "codeRepository": "https://github.com/kent-tokyo/renkin",
+    "license": "https://opensource.org/licenses/MIT",
+    "isAccessibleForFree": true
+  }
+  </script>
+  {% endif %}
+{% endblock %}

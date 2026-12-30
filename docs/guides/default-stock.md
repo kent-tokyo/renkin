@@ -1,3 +1,7 @@
+---
+description: "Which starting-material stock RENKIN uses by default on CLI, Python, MCP and WASM, and how to check it."
+---
+
 # Default stock
 
 RENKIN's default starting-material set depends on where it runs. This guide

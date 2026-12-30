@@ -1,3 +1,7 @@
+---
+description: "A deterministic diagnostic for how different the disconnection ideas in a set of routes are."
+---
+
 # Route-set chemical-idea diversity
 
 RENKIN exposes `diversity::template_disconnection_cds()` as a deterministic

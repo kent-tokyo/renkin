@@ -6,7 +6,7 @@ authors:
     given-names: "Kentaro"
 version: "1.0.19"
 date-released: "2026-12-29"
-url: "https://github.com/kent-tokyo/renkin"
+url: "https://renkin.dev/"
 repository-code: "https://github.com/kent-tokyo/renkin"
 license: MIT
 type: software
@@ -16,6 +16,8 @@ keywords:
   - chemistry
   - computer-aided-synthesis-planning
   - drug-discovery
+  - route-audit
+  - model-context-protocol
 references:
   - type: article
     title: "RETROSPECT: RETROsynthesis via Sequential Prediction, and Chemically Transformed-ranking"

@@ -1,3 +1,7 @@
+---
+description: "RENKIN equivalents of SynPlanner planning and interoperability features."
+---
+
 # SynPlanner feature parity
 
 This page maps [SynPlanner](https://github.com/Laboratoire-de-Chemoinformatique/SynPlanner)

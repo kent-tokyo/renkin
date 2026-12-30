@@ -2,7 +2,7 @@
 
 **也能审计其他工具生成的逆合成路线。** 用 Rust 编写、可在本地运行的路线审计与逆合成规划工具。
 
-[English](README.md) · [日本語](README_ja.md) · [文档](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/)
+[English](README.md) · [日本語](README_ja.md) · [官网](https://renkin.dev/zh) · [文档](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/)
 
 [![Rust coverage](https://codecov.io/gh/kent-tokyo/renkin/branch/main/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/kent-tokyo/renkin)
 [![Ask DeepWiki](docs/assets/ask-deepwiki.svg)](https://deepwiki.com/kent-tokyo/renkin)

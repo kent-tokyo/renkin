@@ -67,6 +67,8 @@ yield, safety, or regulatory claim.
 
 Useful guides:
 
+- [FAQ](faq.md)
+- [Comparison with other tools](comparison/open-source-retrosynthesis-tools.md)
 - [Bring your own rules and model](guides/custom-rules-and-models.md)
 - [Private stock policy](guides/private-stock-policy.md)
 - [Chemical review rubric](guides/chemical-review-rubric.md)

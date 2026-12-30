@@ -1,3 +1,7 @@
+---
+description: "RENKIN equivalents of ASKCOS and Syntheseus search and evaluation settings."
+---
+
 # ASKCOS and Syntheseus feature parity
 
 This page maps common [ASKCOS](https://askcos.mit.edu/) tree-builder settings

@@ -1,3 +1,7 @@
+---
+description: "What the deterministic chemical_review block of renkin audit-route reports, and what it does not judge."
+---
+
 # Deterministic chemical review rubric
 
 `renkin audit-route` can emit an optional `chemical_review` block:

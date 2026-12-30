@@ -1,0 +1,33 @@
+# RENKIN
+
+> Open-source (MIT) Rust tool that audits retrosynthesis routes, including routes from AiZynthFinder, Syntheseus and SynPlanner, and plans new routes to a declared stock. CLI, Rust crate, Python package, MCP server and browser WebAssembly. Runs locally.
+
+Current release: v1.0.19
+
+An audit result is not evidence that a synthesis works in the laboratory. Syntheseus exports carry no atom mapping, so their routes do not reach `pass`.
+
+Install: `pip install renkin`, `cargo add renkin` or `npm install renkin`.
+
+## Use it
+
+- [Audit routes from other planners](https://kent-tokyo.github.io/renkin/guides/audit-other-planners/): inputs, verified versions, verdicts
+- [MCP server for AI agents](https://kent-tokyo.github.io/renkin/guides/mcp/): `audit_route` and route search over stdio
+- [Quickstart](https://kent-tokyo.github.io/renkin/getting_started/quickstart/)
+- [Python API](https://kent-tokyo.github.io/renkin/api/python/)
+- [Rust API](https://kent-tokyo.github.io/renkin/api/rust/)
+- [WASM / JavaScript API](https://kent-tokyo.github.io/renkin/api/wasm/)
+- [Browser playground](https://kent-tokyo.github.io/renkin/playground/)
+
+## Background
+
+- [FAQ](https://kent-tokyo.github.io/renkin/faq/)
+- [Comparison with AiZynthFinder, ASKCOS and Syntheseus](https://kent-tokyo.github.io/renkin/comparison/open-source-retrosynthesis-tools/)
+- [Default stock](https://kent-tokyo.github.io/renkin/guides/default-stock/)
+- [Benchmark and its limits](https://kent-tokyo.github.io/renkin/benchmark/)
+
+## Source
+
+- [Website](https://renkin.dev/)
+- [GitHub](https://github.com/kent-tokyo/renkin)
+- [PyPI](https://pypi.org/project/renkin/)
+- [crates.io](https://crates.io/crates/renkin)

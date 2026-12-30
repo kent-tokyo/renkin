@@ -8,6 +8,11 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Releases attach `renkin-mcp-<version>.mcpb`, an MCP bundle of the release binaries, and list the server in the MCP Registry as `io.github.kent-tokyo/renkin`.
+- Docs: FAQ, `llms.txt`, page descriptions and structured data; the tool comparison is now in the navigation.
+
 ## [1.0.19] - 2026-12-29 "Audit Other Planners' Routes from Agents"
 
 ### Upgrade notes

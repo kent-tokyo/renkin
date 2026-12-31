@@ -2,7 +2,7 @@
 
 **他ツールが出した逆合成routeも監査できます。** Rustで実装した、ローカル実行のroute監査・逆合成計画ツールです。
 
-[English](README.md) · [中文](README_zh.md) · [ドキュメント](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/)
+[English](README.md) · [中文](README_zh.md) · [公式サイト](https://renkin.dev/ja) · [ドキュメント](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/)
 
 [![Rust coverage](https://codecov.io/gh/kent-tokyo/renkin/branch/main/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/kent-tokyo/renkin)
 [![Ask DeepWiki](docs/assets/ask-deepwiki.svg)](https://deepwiki.com/kent-tokyo/renkin)

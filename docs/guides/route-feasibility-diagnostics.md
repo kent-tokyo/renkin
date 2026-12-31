@@ -1,3 +1,7 @@
+---
+description: "Diagnose stock completion, structure and replay facts of a retrosynthesis route without ranking it."
+---
+
 # Route Feasibility Diagnostics
 
 `synthesizability::diagnose_route_feasibility()` converts an existing

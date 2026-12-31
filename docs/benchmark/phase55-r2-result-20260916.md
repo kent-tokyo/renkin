@@ -1,3 +1,7 @@
+---
+description: "Registered shared-stock comparison of RENKIN 1.0.7 and AiZynthFinder 4.4.1, with its limits."
+---
+
 # Phase 55 r2 independent comparison result
 
 Date: 2026-09-16  

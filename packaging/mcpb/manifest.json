@@ -1,0 +1,30 @@
+{
+  "manifest_version": "0.3",
+  "name": "renkin",
+  "display_name": "RENKIN",
+  "version": "0.0.0",
+  "description": "Audit retrosynthesis routes and plan new ones, locally.",
+  "long_description": "Audits routes exported by AiZynthFinder, Syntheseus, SynPlanner or RENKIN with deterministic checks, and plans routes from a target SMILES. Runs locally and does not upload molecules, routes or stock lists. An audit result is not evidence that a synthesis works in the laboratory.",
+  "author": { "name": "kent-tokyo", "url": "https://github.com/kent-tokyo" },
+  "repository": { "type": "git", "url": "https://github.com/kent-tokyo/renkin" },
+  "homepage": "https://renkin.dev/",
+  "documentation": "https://kent-tokyo.github.io/renkin/guides/mcp/",
+  "support": "https://github.com/kent-tokyo/renkin/issues",
+  "license": "MIT",
+  "keywords": ["retrosynthesis", "route-audit", "cheminformatics", "chemistry"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/launch.sh",
+    "mcp_config": {
+      "command": "/bin/sh",
+      "args": ["${__dirname}/server/launch.sh"],
+      "platform_overrides": {
+        "win32": {
+          "command": "${__dirname}/server/windows-x86_64/renkin-mcp.exe",
+          "args": []
+        }
+      }
+    }
+  },
+  "compatibility": { "platforms": ["darwin", "win32", "linux"] }
+}

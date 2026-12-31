@@ -1,3 +1,7 @@
+---
+description: "Check every route leaf against a private vendor inventory and procurement policy without uploading it."
+---
+
 # Private stock policy
 
 Apply a local vendor inventory and policy to every route leaf without sending

@@ -1,3 +1,7 @@
+---
+description: "Run renkin-mcp, a local Model Context Protocol server that lets AI agents audit and plan retrosynthesis routes."
+---
+
 # MCP server
 
 `renkin-mcp` is a local JSON-RPC server over standard input/output. It lets an
@@ -41,6 +45,14 @@ Each GitHub release attaches `renkin-<version>-<target>.tar.gz` (`.zip` on
 Windows) containing `renkin` and `renkin-mcp`, plus a `.sha256` file per
 archive. Verify the checksum before installing. `cargo binstall renkin`
 uses the same archives.
+
+### MCP bundle and registry
+
+From the release after v1.0.19, GitHub releases also carry
+`renkin-mcp-<version>.mcpb`, one bundle with the macOS, Linux and Windows
+binaries for hosts that install MCP bundles. The same file is listed in the
+[MCP Registry](https://registry.modelcontextprotocol.io/) as
+`io.github.kent-tokyo/renkin`.
 
 ## Protocol support
 

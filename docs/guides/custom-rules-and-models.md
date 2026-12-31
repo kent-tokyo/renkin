@@ -1,3 +1,7 @@
+---
+description: "Use your own reaction templates and single-step model with the RENKIN retrosynthesis planner."
+---
+
 <!--
 Issue #296 item 5. Every piece of this path existed before this guide
 (`scripts/extract_templates.py` since the template work, `renkin doctor

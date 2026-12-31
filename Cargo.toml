@@ -17,11 +17,11 @@ edition = "2024"
 authors = ["kent-tokyo <kent-tokyo@users.noreply.github.com>"]
 description = "Audit retrosynthesis routes from AiZynthFinder, Syntheseus, SynPlanner or RENKIN, and plan new ones — pure Rust, WASM, Python"
 repository    = "https://github.com/kent-tokyo/renkin"
-homepage      = "https://github.com/kent-tokyo/renkin"
+homepage      = "https://renkin.dev/"
 documentation = "https://docs.rs/renkin"
 readme        = "README.md"
 license       = "MIT"
-keywords      = ["retrosynthesis", "cheminformatics", "chemistry", "wasm", "drug-discovery"]
+keywords      = ["retrosynthesis", "cheminformatics", "chemistry", "mcp", "drug-discovery"]
 categories    = ["science::computational-chemistry::cheminformatics", "wasm", "command-line-utilities", "algorithms"]
 exclude       = [
     "data/building_blocks_500k.smi",
@@ -52,6 +52,8 @@ exclude       = [
     ".synplanner-data-v1.6.0/**",
     "benchmarks/**",
     "verification/**",
+    "packaging/**",
+    "overrides/**",
 ]
 
 # cargo-binstall: fetch the prebuilt archives that the Release workflow

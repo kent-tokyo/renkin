@@ -17,6 +17,8 @@ keywords = [
     "syntheseus",
     "synplanner",
     "casp",
+    "computer-aided-synthesis-planning",
+    "mcp",
     "cheminformatics",
 ]
 classifiers = [
@@ -49,7 +51,8 @@ classifiers = [
 syntheseus = ["syntheseus>=0.7.2,<=0.8.0"]
 
 [project.urls]
-Homepage   = "https://github.com/kent-tokyo/renkin"
+Homepage   = "https://renkin.dev/"
+Documentation = "https://kent-tokyo.github.io/renkin/"
 Repository = "https://github.com/kent-tokyo/renkin"
 Issues     = "https://github.com/kent-tokyo/renkin/issues"
 

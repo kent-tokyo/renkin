@@ -365,6 +365,89 @@ jobs:
       - name: Upload (replace same-named assets on re-run)
         run: gh release upload "${TAG}" dist/* --clobber --repo "${{ github.repository }}"
 
+  # ── MCP bundle (.mcpb) ────────────────────────────────────────────────────
+  # One bundle with the renkin-mcp binaries of every release target. Also runs
+  # on the PR dry run, so a broken bundle is caught before a tag.
+  package-mcpb:
+    name: MCP bundle
+    if: github.event_name != 'workflow_dispatch'  # tag push, or PR dry run
+    needs: [build-binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          merge-multiple: true
+          path: dist/
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Build and smoke test
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          scripts/build_mcpb.sh "${VERSION}" dist out
+          unzip -q "out/renkin-mcp-${VERSION}.mcpb" -d unpacked
+          /bin/sh unpacked/server/launch.sh --version
+          scripts/mcp_release_smoke.sh "$PWD/unpacked/server/linux-x86_64/renkin-mcp"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mcpb
+          path: out/
+
+  # ── Attach the bundle and list the server in the MCP Registry ─────────────
+  # Runs after the release exists. A registry outage must not turn a finished
+  # release red, so only the publish step is allowed to fail.
+  publish-mcp-registry:
+    name: Publish → MCP Registry
+    needs: [upload-binaries, package-mcpb]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # attach the bundle to the release
+      id-token: write   # MCP Registry login (GitHub OIDC)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      MCP_PUBLISHER_VERSION: v1.8.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: mcpb
+          path: out/
+      - name: Attach the bundle to the release
+        run: gh release upload "${TAG}" out/*.mcpb --clobber
+      - name: Fill in server.json
+        run: |
+          VERSION="${TAG#v}"
+          FILE="renkin-mcp-${VERSION}.mcpb"
+          SHA=$(sha256sum "out/${FILE}" | cut -d' ' -f1)
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${FILE}"
+          jq --arg v "$VERSION" --arg url "$URL" --arg sha "$SHA" \
+            '.version = $v | .packages[0].identifier = $url | .packages[0].fileSha256 = $sha' \
+            server.json > server.tmp && mv server.tmp server.json
+          cat server.json
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Publish to the MCP Registry
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+
   # ── Trusted-publishing check (manual run only; publishes nothing) ─────────
   # Actions → Release → "Run workflow". Each job asks the registry to exchange
   # this workflow's OIDC token for a short-lived token and reports ✅/❌.

@@ -9,7 +9,7 @@
 [![PyPI](https://img.shields.io/pypi/v/renkin.svg)](https://pypi.org/project/renkin/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Docs](https://kent-tokyo.github.io/renkin/) · [Playground](https://kent-tokyo.github.io/renkin/playground/) · [日本語](README_ja.md) · [中文](README_zh.md)
+[Website](https://renkin.dev/) · [Docs](https://kent-tokyo.github.io/renkin/) · [FAQ](https://kent-tokyo.github.io/renkin/faq/) · [Playground](https://kent-tokyo.github.io/renkin/playground/) · [日本語](README_ja.md) · [中文](README_zh.md)
 
 ## Keep your planner, audit its routes
 

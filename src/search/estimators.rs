@@ -7,6 +7,14 @@ use super::*;
 /// Returns the estimated synthesis cost for a SMILES string (≥ 0.0; higher = harder).
 /// The default implementation uses SA Score. Implement this trait to plug in a neural
 /// value function without changing the search algorithm.
+///
+/// An estimate must depend only on the SMILES it is given. The search folds
+/// `h` incrementally -- the contribution of the frontier molecules a child
+/// inherits unchanged is computed once per expansion batch, not once per
+/// child -- so an estimator whose answer for the same SMILES varies with how
+/// often it has been called would make `h` depend on expansion order. Caching
+/// inside an implementation is fine; returning a different value for the same
+/// input is not.
 pub trait MoleculeValueEstimator: Send + Sync {
     fn estimate_cost(&self, smiles: &str) -> f64;
 

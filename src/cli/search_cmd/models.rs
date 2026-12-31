@@ -121,7 +121,7 @@ pub(crate) fn load_models(
             )?;
             eprintln!("Loaded ordering-only template policy from {artifact_path}");
             Some(std::sync::Arc::new(search::TemplatePolicyPrior::new(
-                policy, &rules,
+                policy, rules,
             )))
         }
         (None, None) if scorer_ordering_only => {
@@ -133,7 +133,7 @@ pub(crate) fn load_models(
             Some(std::sync::Arc::new(
                 search::TemplatePolicyPrior::with_model_weight(
                     std::sync::Arc::new(policy),
-                    &rules,
+                    rules,
                     scorer_ordering_blend,
                 ),
             ))

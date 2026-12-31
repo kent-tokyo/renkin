@@ -3105,3 +3105,35 @@ fn split_fragments_memo_returns_identical_results_on_repeat() {
         assert_eq!(canonical_smiles(&c.mol), canonical_smiles(&w.mol));
     }
 }
+
+#[test]
+fn bridge_bonds_matches_per_bond_bfs() {
+    for smiles in [
+        "C",
+        "CCO",
+        "c1ccccc1",
+        "c1ccc(-c2ccccc2)cc1",
+        "c1ccc2ccccc2c1",
+        "C1CC2(C1)CCC2",
+        "C1CC2CCC1CC2",
+        "C12C3C4C1C5C2C3C45",
+        "CC(=O)Oc1ccccc1C(=O)O",
+        "CC(C)Cc1ccc(cc1)C(C)C(=O)O",
+        "Cn1cnc2c1c(=O)n(C)c(=O)n2C",
+        "c1ccccc1CCc1ccncc1.OC(=O)C1CC1",
+    ] {
+        let mol = parse(smiles).unwrap();
+        let bridges = bridge_bonds(&mol);
+        for (a, _) in mol.atoms() {
+            for (b, _) in mol.neighbors(a) {
+                assert_eq!(
+                    bridges.contains(&(a.0.min(b.0), a.0.max(b.0))),
+                    is_bridge_bond(&mol, a, b),
+                    "{smiles}: {}-{}",
+                    a.0,
+                    b.0
+                );
+            }
+        }
+    }
+}

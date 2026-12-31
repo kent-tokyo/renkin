@@ -142,3 +142,53 @@ pub(crate) fn is_bridge_bond(mol: &Molecule, a: AtomIdx, b: AtomIdx) -> bool {
     }
     !visited.contains(&b)
 }
+
+/// Every bridge bond of `mol`, found in one iterative lowlink DFS (O(V+E)).
+/// Prefer this over [`is_bridge_bond`] (one O(V+E) search per call) when
+/// several bonds of the same molecule are queried. Keys are `(min, max)` atom
+/// indices.
+pub(crate) fn bridge_bonds(mol: &Molecule) -> FxHashSet<(u32, u32)> {
+    let n = mol.atom_count();
+    // 0 = unvisited; otherwise the 1-based DFS discovery order.
+    let mut order = vec![0usize; n];
+    let mut low = vec![0usize; n];
+    let mut time = 0;
+    let mut bridges = FxHashSet::default();
+    for root in 0..n {
+        if order[root] != 0 {
+            continue;
+        }
+        time += 1;
+        order[root] = time;
+        low[root] = time;
+        // (atom, bond to its DFS parent, remaining neighbors)
+        let mut stack = vec![(root, None, mol.neighbors(AtomIdx(root as u32)))];
+        while let Some((cur, parent_bond, neighbors)) = stack.last_mut() {
+            let (cur, parent_bond) = (*cur, *parent_bond);
+            if let Some((next, bond)) = neighbors.next() {
+                if Some(bond) == parent_bond {
+                    continue;
+                }
+                let next = next.0 as usize;
+                if order[next] == 0 {
+                    time += 1;
+                    order[next] = time;
+                    low[next] = time;
+                    stack.push((next, Some(bond), mol.neighbors(AtomIdx(next as u32))));
+                } else {
+                    low[cur] = low[cur].min(order[next]);
+                }
+                continue;
+            }
+            stack.pop();
+            if let Some(&(parent, ..)) = stack.last() {
+                low[parent] = low[parent].min(low[cur]);
+                if low[cur] > order[parent] {
+                    let (a, b) = (parent as u32, cur as u32);
+                    bridges.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+    }
+    bridges
+}

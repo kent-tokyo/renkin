@@ -13,6 +13,11 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Releases attach `renkin-mcp-<version>.mcpb`, an MCP bundle of the release binaries, and list the server in the MCP Registry as `io.github.kent-tokyo/renkin`.
 - Docs: FAQ, `llms.txt`, page descriptions and structured data; the tool comparison is now in the navigation.
 
+### Changed
+
+- Faster ring-bond checks: the ring-context guard and the aromaticity check on precursors find every bridge of a molecule in one lowlink DFS instead of one graph search per bond. Results are unchanged.
+- `route_packing_number` prunes with a clique-cover bound, so more inputs finish within the budget and report `method: "exact"` instead of `"lower_bound"`.
+
 ## [1.0.19] - 2026-12-29 "Audit Other Planners' Routes from Agents"
 
 ### Upgrade notes

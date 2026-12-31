@@ -244,21 +244,54 @@ pub fn route_packing_number(routes: &[Route], radius: f64) -> PackingEstimate {
             1.0 - sets[i].intersection(&sets[j]).count() as f64 / union as f64
         }
     };
-    let conflicts: Vec<Vec<bool>> = (0..n)
+    // Bit `j` of `conflicts[i]` is set when routes `i` and `j` are too similar.
+    let words = n.div_ceil(64);
+    let conflicts: Vec<Vec<u64>> = (0..n)
         .map(|i| {
-            (0..n)
-                .map(|j| i != j && distance(i.min(j), i.max(j)) <= radius)
-                .collect()
+            let mut row = vec![0_u64; words];
+            for j in 0..n {
+                if i != j && distance(i.min(j), i.max(j)) <= radius {
+                    row[j / 64] |= 1 << (j % 64);
+                }
+            }
+            row
         })
         .collect();
 
     struct Search<'a> {
-        conflicts: &'a [Vec<bool>],
+        conflicts: &'a [Vec<u64>],
         best: Vec<usize>,
         steps: u64,
         exhausted: bool,
     }
     impl Search<'_> {
+        fn conflicts(&self, a: usize, b: usize) -> bool {
+            self.conflicts[a][b / 64] & (1 << (b % 64)) != 0
+        }
+
+        /// Whether `candidates` can be covered by at most `limit` groups of
+        /// mutually conflicting routes. A packing takes at most one route per
+        /// group, so this bounds how many candidates can still be added.
+        fn coverable_by(&self, candidates: &[usize], limit: usize) -> bool {
+            // Per group: the routes that conflict with every member.
+            let mut groups: Vec<Vec<u64>> = Vec::new();
+            for &c in candidates {
+                let joinable = groups
+                    .iter_mut()
+                    .find(|common| common[c / 64] & (1 << (c % 64)) != 0);
+                if let Some(common) = joinable {
+                    for (word, row) in common.iter_mut().zip(&self.conflicts[c]) {
+                        *word &= row;
+                    }
+                } else if groups.len() == limit {
+                    return false;
+                } else {
+                    groups.push(self.conflicts[c].clone());
+                }
+            }
+            true
+        }
+
         fn run(&mut self, chosen: &mut Vec<usize>, candidates: &[usize]) {
             self.steps += 1;
             if self.steps > PACKING_SEARCH_BUDGET {
@@ -271,15 +304,19 @@ pub fn route_packing_number(routes: &[Route], radius: f64) -> PackingEstimate {
                 }
                 return;
             }
-            if chosen.len() + candidates.len() <= self.best.len() {
-                return; // cannot beat the incumbent
+            // Cannot beat the incumbent. The first test is the cheap one.
+            if chosen.len() + candidates.len() <= self.best.len()
+                || (chosen.len() <= self.best.len()
+                    && self.coverable_by(candidates, self.best.len() - chosen.len()))
+            {
+                return;
             }
             let (&first, rest) = candidates.split_first().expect("non-empty");
             // Include `first` (earlier routes preferred on ties).
             let compatible: Vec<usize> = rest
                 .iter()
                 .copied()
-                .filter(|&c| !self.conflicts[first][c])
+                .filter(|&c| !self.conflicts(first, c))
                 .collect();
             chosen.push(first);
             self.run(chosen, &compatible);
@@ -387,6 +424,45 @@ mod tests {
             route_packing_number(&[], DEFAULT_PACKING_RADIUS).packing_number,
             0
         );
+    }
+
+    /// The pruned search must return the same packing as exhaustive
+    /// enumeration: maximum size, earliest route indices on ties.
+    #[test]
+    fn packing_number_matches_brute_force() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = move |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        for _ in 0..200 {
+            let n = 1 + next(10) as usize;
+            let routes: Vec<Route> = (0..n)
+                .map(|_| {
+                    let steps = (0..1 + next(3))
+                        .map(|_| step("T", &[["A", "B", "C", "D", "E", "F"][next(6) as usize]]))
+                        .collect();
+                    steps_route(steps)
+                })
+                .collect();
+            let radius = [0.0, 0.5, DEFAULT_PACKING_RADIUS][next(3) as usize];
+            let expected = (0..1_u32 << n)
+                .map(|mask| (0..n).filter(|i| mask >> i & 1 == 1).collect::<Vec<_>>())
+                .filter(|set| {
+                    set.iter().all(|&i| {
+                        set.iter().all(|&j| {
+                            i >= j || reaction_jaccard_distance(&routes[i], &routes[j]) > radius
+                        })
+                    })
+                })
+                .min_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)))
+                .unwrap();
+            let estimate = route_packing_number(&routes, radius);
+            assert_eq!(estimate.method, "exact");
+            assert_eq!(estimate.packing_route_indices, expected);
+        }
     }
 
     fn route(ids: &[&str]) -> Route {

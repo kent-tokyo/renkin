@@ -26,7 +26,7 @@
 //! [`chematic::rxn::apply_reaction_match`] (chematic#225) to enumerate
 //! matches and apply only the accepted ones.
 
-use std::cell::RefCell;
+use std::cell::OnceCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -42,7 +42,7 @@ use chematic::rxn::{
 use crate::chem_env::apply_retro;
 use crate::chem_env::{
     Molecule, PrecursorMol, PreparedRetroRule, RetroRule, apply_retro_prepared,
-    apply_retro_prepared_with_rings, aromaticity_integrity_violation, is_bridge_bond,
+    apply_retro_prepared_with_rings, aromaticity_integrity_violation, bridge_bonds,
     split_fragments,
 };
 use crate::sha256_hex;
@@ -521,27 +521,24 @@ fn lhs_atom_map_table(smirks: &str) -> Option<Vec<Option<u16>>> {
 
 // ── Per-target ring-bond cache ─────────────────────────────────────────
 
-/// Memoizes `is_bridge_bond` results for one target molecule across every
-/// match of every extracted template evaluated against it within one
-/// `apply_retro_with_policy` call. `is_bridge_bond` is a BFS; without this,
-/// a promiscuous template with hundreds of matches would re-walk the same
-/// target graph per match.
+/// Ring membership of one target molecule's bonds, shared across every match
+/// of every variant of a template within one `apply_retro_with_policy` call.
+/// All bridges are found in one lowlink DFS on the first query, so later
+/// queries are a set lookup.
 ///
 /// Scoped per-rule (fresh per `apply_retro_with_policy` call), not shared
 /// across the many rules `candidate::raw_propose` applies to the same
-/// target -- a further per-target-across-all-rules cache is a possible
-/// future optimization if profiling shows this rule-scoped cache isn't
-/// enough, not implemented here.
+/// target.
 struct RingBondCache<'a> {
     mol: &'a Molecule,
-    cache: RefCell<FxHashMap<(u32, u32), bool>>,
+    bridges: OnceCell<FxHashSet<(u32, u32)>>,
 }
 
 impl<'a> RingBondCache<'a> {
     fn new(mol: &'a Molecule) -> Self {
         Self {
             mol,
-            cache: RefCell::new(FxHashMap::default()),
+            bridges: OnceCell::new(),
         }
     }
 
@@ -549,13 +546,13 @@ impl<'a> RingBondCache<'a> {
     /// `None` if `a`/`b` aren't directly bonded in this molecule.
     fn is_ring_bond(&self, a: AtomIdx, b: AtomIdx) -> Option<bool> {
         self.mol.bond_between(a, b)?;
-        let key = if a.0 <= b.0 { (a.0, b.0) } else { (b.0, a.0) };
-        if let Some(&v) = self.cache.borrow().get(&key) {
-            return Some(v);
-        }
-        let v = !is_bridge_bond(self.mol, a, b);
-        self.cache.borrow_mut().insert(key, v);
-        Some(v)
+        let key = (a.0.min(b.0), a.0.max(b.0));
+        Some(
+            !self
+                .bridges
+                .get_or_init(|| bridge_bonds(self.mol))
+                .contains(&key),
+        )
     }
 }
 

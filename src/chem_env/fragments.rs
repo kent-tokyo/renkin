@@ -184,20 +184,20 @@ impl AromaticityIntegrityViolation {
 /// three reach hash-atom-expanded SMIRKS via the same
 /// [`application_smirks_variants`] helper and are equally exposed.
 ///
-/// Ring membership reuses the existing [`is_bridge_bond`] BFS (already
-/// relied on by the graph-based cleavage rules above and by
-/// `ring_context.rs`) rather than a second bridge-finding implementation:
-/// an atom lies on a ring iff at least one of its incident bonds is not a
+/// Ring membership comes from [`bridge_bonds`] (also used by
+/// `ring_context.rs`): an atom lies on a ring iff at least one of its incident bonds is not a
 /// bridge.
 pub fn aromaticity_integrity_violation(mol: &Molecule) -> Option<AromaticityIntegrityViolation> {
+    let mut bridges = None;
     for (idx, atom) in mol.atoms() {
         if !atom.aromatic {
             continue;
         }
+        let bridges = bridges.get_or_insert_with(|| bridge_bonds(mol));
         let mut in_ring = false;
         let mut has_aromatic_bond = false;
         for (neighbor, bidx) in mol.neighbors(idx) {
-            if !is_bridge_bond(mol, idx, neighbor) {
+            if !bridges.contains(&(idx.0.min(neighbor.0), idx.0.max(neighbor.0))) {
                 in_ring = true;
             }
             if mol.bond(bidx).order == BondOrder::Aromatic {

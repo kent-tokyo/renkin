@@ -1967,7 +1967,7 @@ fn evidence_attached_only_to_matching_template_id() {
         template_metadata: Some(templates),
         ..cfg(3)
     };
-    let routes = find_routes("CC(=O)Oc1ccccc1C(=O)O", &env, &rules, &config)
+    let routes = find_routes("CCOC(=O)CC(=O)c1ccccc1", &env, &rules, &config)
         .unwrap()
         .0;
 
@@ -2059,7 +2059,7 @@ fn avoid_elements_removes_forbidden_bbs() {
         forbidden_elements: crate::chem_env::elem_symbols_to_mask("Cl"),
         ..cfg(3)
     };
-    let (routes, _) = find_routes("CC(=O)Oc1ccccc1C(=O)O", &env, &rules, &config).unwrap();
+    let (routes, _) = find_routes("CCOC(=O)CC(=O)c1ccccc1", &env, &rules, &config).unwrap();
     for route in &routes {
         for bb in &route.building_blocks {
             assert!(!bb.contains("Cl"), "BB {bb} contains forbidden element Cl");
@@ -3099,3 +3099,140 @@ fn optimality_label_is_independent_of_strategy() {
         assert_eq!(config.optimality(), "none");
     }
 }
+
+// ---- custom value estimators are folded incrementally, like the default ----
+
+/// Counts calls and reports the same per-molecule value for the same SMILES.
+struct CountingEstimator {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl MoleculeValueEstimator for CountingEstimator {
+    fn estimate_cost(&self, smiles: &str) -> f64 {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        1.0 + (smiles.len() % 7) as f64 / 10.0
+    }
+}
+
+fn routes_with_estimator(
+    estimator: Option<Arc<dyn MoleculeValueEstimator>>,
+) -> Vec<(f64, Vec<String>)> {
+    let env = aspirin_env();
+    let rules = default_rules();
+    let config = SearchConfig {
+        max_depth: 4,
+        max_routes: 5,
+        beam_width: 0,
+        value_estimator: estimator,
+        ..Default::default()
+    };
+    let (routes, _stats) =
+        find_routes("CC(=O)Oc1ccccc1C(=O)O", &env, &rules, &config).expect("search runs");
+    routes
+        .iter()
+        .map(|route| {
+            (
+                route.score,
+                route
+                    .steps
+                    .iter()
+                    .map(|step| format!("{}:{}", step.rule, step.target))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// The incremental fold must reproduce the full-frontier sum exactly, not
+/// just closely: `SaScoreEstimator` is the default heuristic expressed
+/// through the custom-estimator path, so both paths must agree bit for bit.
+#[test]
+fn explicit_sa_estimator_matches_the_default_heuristic_path() {
+    let default_path = routes_with_estimator(None);
+    let estimator_path = routes_with_estimator(Some(Arc::new(SaScoreEstimator)));
+    assert!(!default_path.is_empty(), "the target must be solvable");
+    assert_eq!(default_path.len(), estimator_path.len());
+    for (default_route, estimator_route) in default_path.iter().zip(estimator_path.iter()) {
+        assert_eq!(
+            default_route.0.to_bits(),
+            estimator_route.0.to_bits(),
+            "scores must be bit-identical: {default_route:?} vs {estimator_route:?}"
+        );
+        assert_eq!(default_route.1, estimator_route.1);
+    }
+}
+
+/// A frontier that holds a second, unsolved molecule while the first one is
+/// expanded many ways. The retained molecule's estimate is invariant across
+/// that whole batch, so the estimator must see it once per expansion, not
+/// once per child.
+///
+/// `ClCCI` splits into `BrCCBr` plus a long dichloroalkane that no rule here
+/// touches and no stock entry covers; every halogen-swap rule below then
+/// expands `BrCCBr` into a distinct pair of precursors.
+#[test]
+fn custom_estimator_is_not_called_once_per_child_per_frontier_molecule() {
+    fn rr(name: &str, smirks: &str) -> RetroRule {
+        RetroRule {
+            name: name.to_string(),
+            template_id: format!("rule:{name}"),
+            smirks: smirks.to_string(),
+            weight: 1.0,
+            required_elements: 0,
+        }
+    }
+
+    let mut rules = vec![rr(
+        "r_split",
+        "[Cl][C:1][C:2][I]>>[Br][C:1][C:2][Br].ClCCCCCCCl",
+    )];
+    for (name, halogen) in [
+        ("r_f", "F"),
+        ("r_cl", "Cl"),
+        ("r_i", "I"),
+        ("r_o", "O"),
+        ("r_n", "N"),
+        ("r_s", "S"),
+    ] {
+        rules.push(rr(
+            name,
+            &format!("[Br][C:1][C:2][Br]>>[{halogen}][C:1][C:2][{halogen}].Br.Br"),
+        ));
+    }
+
+    // Deliberately no stock entry for the retained `ClCCCCCCCl` fragment:
+    // it must stay unsolved so that it keeps contributing to `h`.
+    let env = ChemEnv::in_memory(&["FCCF", "Cl", "Br", "I", "OCCO", "NCCN", "SCCS", "ClCCCl"]);
+
+    let estimator = Arc::new(CountingEstimator {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let config = SearchConfig {
+        max_depth: 4,
+        max_routes: 50,
+        beam_width: 0,
+        max_expansions: Some(200),
+        value_estimator: Some(estimator.clone()),
+        ..Default::default()
+    };
+    let (_routes, stats) = find_routes("ClCCI", &env, &rules, &config).expect("search runs");
+    assert!(
+        stats.nodes_expanded > 1,
+        "the search must get past the root for this to mean anything"
+    );
+
+    let calls = estimator.calls.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        calls <= CALL_BUDGET,
+        "estimator called {calls} times (budget {CALL_BUDGET}); \
+         the per-child full-frontier path is back"
+    );
+}
+
+/// Measured on this fixture: 6 calls after the incremental fold was extended
+/// to custom estimators, 10 before it (the retained fragment was re-estimated
+/// once per child). The budget sits between the two, so the test fails if the
+/// per-child recomputation returns, without pinning an exact count that
+/// chematic's canonicalization could shift.
+const CALL_BUDGET: usize = 8;

@@ -708,24 +708,29 @@ pub(crate) fn find_routes_with_control_prepared(
         // molecule being expanded. Their heuristic contribution is therefore
         // invariant across this whole expansion batch. Compute that prefix
         // once, then continue the exact same left-to-right floating-point fold
-        // over each child's appended precursors. Custom estimators retain the
-        // historical full-frontier call behavior because they may be stateful.
-        let retained_default_h = if config.value_estimator.is_none() {
-            Some(accumulate_h(
-                node.frontier
-                    .iter()
-                    .filter(|entry| entry.smiles.as_ref() != target_smi)
-                    .map(|entry| (entry.smiles.as_ref(), entry.mol.as_ref())),
-                0.0,
-                env,
-                &mut sa_cache,
-                &mut bb_cache,
-                &mut stock_lookup_diagnostics,
-                None,
-            ))
-        } else {
-            None
-        };
+        // over each child's appended precursors.
+        //
+        // This holds for a custom `value_estimator` too: `accumulate_h` sums
+        // one independent per-molecule value, and `new_frontier` below is
+        // built as "retained entries in parent order, then this child's
+        // precursors" -- the identical addition sequence, so the result is
+        // bit-identical to recomputing over the whole frontier. The estimator
+        // is simply no longer asked for the retained molecules once per child
+        // (O(children x frontier) calls) but once per expansion batch. See
+        // [`MoleculeValueEstimator`]: estimates must depend only on the
+        // SMILES they are given.
+        let retained_h = accumulate_h(
+            node.frontier
+                .iter()
+                .filter(|entry| entry.smiles.as_ref() != target_smi)
+                .map(|entry| (entry.smiles.as_ref(), entry.mol.as_ref())),
+            0.0,
+            env,
+            &mut sa_cache,
+            &mut bb_cache,
+            &mut stock_lookup_diagnostics,
+            config.value_estimator.as_ref(),
+        );
 
         let mut seen_same_template: FxHashSet<(&str, SmallVec<[&str; 4]>)> = FxHashSet::default();
         let mut seen_cross_template: FxHashSet<SmallVec<[&str; 4]>> = FxHashSet::default();
@@ -787,31 +792,20 @@ pub(crate) fn find_routes_with_control_prepared(
                 }))
                 .collect();
 
-            let new_h = if let Some(retained_h) = retained_default_h {
-                accumulate_h(
-                    entry.precursor_smiles.iter().map(|smiles| {
-                        let molecule = molecule_cache
-                            .get(smiles)
-                            .expect("every generated precursor must be interned");
-                        (smiles.as_ref(), molecule.as_ref())
-                    }),
-                    retained_h,
-                    env,
-                    &mut sa_cache,
-                    &mut bb_cache,
-                    &mut stock_lookup_diagnostics,
-                    None,
-                )
-            } else {
-                compute_h(
-                    &new_frontier,
-                    env,
-                    &mut sa_cache,
-                    &mut bb_cache,
-                    &mut stock_lookup_diagnostics,
-                    config.value_estimator.as_ref(),
-                )
-            };
+            let new_h = accumulate_h(
+                entry.precursor_smiles.iter().map(|smiles| {
+                    let molecule = molecule_cache
+                        .get(smiles)
+                        .expect("every generated precursor must be interned");
+                    (smiles.as_ref(), molecule.as_ref())
+                }),
+                retained_h,
+                env,
+                &mut sa_cache,
+                &mut bb_cache,
+                &mut stock_lookup_diagnostics,
+                config.value_estimator.as_ref(),
+            );
 
             // Retain only a compact reference to the proposal here. Most
             // children are later evicted by the beam, so materializing their

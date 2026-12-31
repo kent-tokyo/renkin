@@ -171,17 +171,39 @@ route 1/1: PARTIAL
   - stock: StockNotProvided
 ```
 
-**Not yet supported**: the separate `--export_routes` "public contract"
-wrapper format SynPlanner's CLI can also emit (`manifest.json` +
-`results.json.gz`, a target-SMILES-keyed list rather than a route-ID-keyed
-object). Only the `{route_id: RouteNode}` shape every fixture above uses is
-recognized today — a deliberate, tracked scope boundary, not a silent gap.
+## Auditing `--export_routes` output
+
+SynPlanner's CLI can also emit a separate "public contract" export with
+`--export_routes`: `manifest.json` plus `results.json.gz`, where the results
+are keyed by target SMILES (`{target_smiles: [RouteNode, ...]}`) rather than
+by route ID. `audit-route` reads `results.json.gz` directly, with no need to
+decompress it. Both `--format auto` and `--format synplanner` recognize it.
+
+The repo has a decompressed copy of a real one, holding the same two aspirin
+routes as the `real_planning_route_*` fixtures:
+
+```bash
+renkin audit-route tests/fixtures/synplanner/v1.6.0/real_planning_export.results.json \
+  --output human
+```
+
+```text
+2 routes audited — 0 pass, 0 fail, 2 partial
+route 1/2: PARTIAL
+  - stock: StockNotProvided
+route 2/2: PARTIAL
+  - stock: StockNotProvided
+```
+
+This shape carries no route IDs, so the `--interchange` output identifies
+each route as `<target_smiles>#<index>` in `source_route_id`. Pass the results file, not `manifest.json`: RENKIN
+does not read the manifest, and rejects it as an unrecognized input.
 
 ## Compatibility
 
 | Source | Verified version | Input |
 |---|---|---|
-| SynPlanner | 1.6.0 | `write_routes_json`'s `{route_id: RouteNode}` export only — not the separate `--export_routes` wrapper format |
+| SynPlanner | 1.6.0 | `write_routes_json`'s `{route_id: RouteNode}` export, and `--export_routes` results (`results.json` or `results.json.gz`; `manifest.json` is not read) |
 | SynPlanner | 1.7.0 | Upstream route 58 from the release's committed `tests/data/routes_mol_1.json`; same `{route_id: RouteNode}` shape, not the separate wrapper/bundle format |
 
 See the [AiZynthFinder demo](aizynthfinder-audit-demo.md) and

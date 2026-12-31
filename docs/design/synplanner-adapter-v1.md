@@ -279,7 +279,9 @@ correct behavior, not a regression.)
   separate `--export_routes` "public contract" wrapper shape
   (`{target_smiles: [RouteNode, ...]}`) — only the internal
   `{route_id: RouteNode}` shape every committed fixture uses is recognized
-  today.
+  today. **Since resolved**: `audit-route` now reads `--export_routes`
+  results (`results.json[.gz]`), detected by their structure;
+  `manifest.json` is not read.
 - **PR3 done.** `tests/cross_tool_audit.rs`'s 3-tool tests extended to a
   4th ("CO -> C + O" described a fourth way via `SynPlannerNode`), with one
   real difference from the other two non-RENKIN adapters spelled out in the

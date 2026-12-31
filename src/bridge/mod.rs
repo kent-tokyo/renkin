@@ -63,9 +63,10 @@
 //! `tests/fixtures/synplanner/v1.6.0/`) -- once via hand-constructed
 //! `chython` reactions run through the real exporter, once via a real
 //! CPU-only MCTS-searched planning run through the real `synplan planning`
-//! CLI end to end. Still out of scope, not just deferred: the separate
-//! `--export_routes` "public contract" wrapper format, RouteCGR/clustering/
-//! quality-scoring output, and any model-training/planning integration.
+//! CLI end to end. The separate `--export_routes` "public contract" results
+//! are read too (see `audit_route`). Still out of scope, not just deferred:
+//! RouteCGR/clustering/quality-scoring output, and any
+//! model-training/planning integration.
 
 pub mod aizynthfinder;
 pub mod atom_mapping;

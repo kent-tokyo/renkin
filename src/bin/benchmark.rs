@@ -22,6 +22,11 @@
 ///     "avg_route_diversity": 0.62,
 ///     "results": [...]
 ///   }
+// The `mimalloc` feature: see Cargo.toml.
+#[cfg(all(feature = "mimalloc", not(target_arch = "wasm32")))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 

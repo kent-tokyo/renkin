@@ -19,6 +19,8 @@ Current release: **v1.0.19**.
 
 ## Start here
 
+The [RENKIN overview](overview.md) explains how planning and route auditing work, including what the results can tell you about a proposed synthesis.
+
 === "Browser"
 
     [Open the local WebAssembly playground](https://kent-tokyo.github.io/renkin/playground/){ .md-button .md-button--primary }

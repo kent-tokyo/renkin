@@ -59,6 +59,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Getting Started:
+    - Overview: overview.md
     - Installation: getting_started/installation.md
     - Quick Start: getting_started/quickstart.md
   - Guides:

@@ -20,6 +20,8 @@ Current release: **v1.0.5**.
 
 RENKIN is a **retrosynthesis engine** that automatically plans multi-step chemical syntheses by working backwards from a target molecule to commercially available starting materials. Given a target SMILES, it searches for synthetic routes using a library of retrosynthetic reaction rules.
 
+The [RENKIN overview](overview.md) explains how planning and route auditing work, including what the results can tell you about a proposed synthesis.
+
 ## Try It Now
 
 === "Browser (no install)"

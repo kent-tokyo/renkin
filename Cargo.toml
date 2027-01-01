@@ -120,11 +120,6 @@ default = ["depict"]
 # builds; WASM builds use --no-default-features and do not include it.
 depict = ["chematic/depict"]
 python = ["pyo3/extension-module"]
-# mimalloc: use mimalloc as the global allocator of the `renkin`, `renkin-mcp`
-# and `renkin-bench` binaries. Turned on for the static musl release binaries,
-# where musl's allocator makes route search several times slower. Needs a C
-# compiler, so it stays off by default and the library never uses it.
-mimalloc = ["dep:mimalloc"]
 # nn-scoring: ONNX-based template relevance prediction (CLI/PyO3 only, not WASM)
 # Requires: data/template_scorer.onnx built by scripts/train_template_scorer.py
 nn-scoring = ["dep:tract-onnx", "chematic/fp"]
@@ -160,7 +155,6 @@ tract-onnx = { version = "0.23", optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1"
 flate2 = "1"
-mimalloc = { version = "0.1", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

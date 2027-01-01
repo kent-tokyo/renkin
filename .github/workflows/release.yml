@@ -102,17 +102,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - name: Install musl compiler (for mimalloc)
-        if: contains(matrix.target, 'musl')
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      # musl's own allocator makes route search several times slower, so the
-      # static Linux binaries are built with mimalloc.
       - name: Build
-        shell: bash
-        env:
-          CC_x86_64_unknown_linux_musl: musl-gcc
-          CC_aarch64_unknown_linux_musl: musl-gcc
-        run: cargo build --release --locked --target ${{ matrix.target }} --bin renkin --bin renkin-mcp ${{ contains(matrix.target, 'musl') && '--features mimalloc' || '' }}
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin renkin --bin renkin-mcp
       - name: Smoke test
         if: matrix.target != 'x86_64-apple-darwin'
         shell: bash

@@ -16,6 +16,7 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The prebuilt Linux (musl) `renkin` and `renkin-mcp` binaries now use mimalloc, which makes route search about 4x faster on a 4-core machine. Results are unchanged. Other builds are unaffected; build with `--features mimalloc` to opt in.
 - Faster ring-bond checks: the ring-context guard and the aromaticity check on precursors find every bridge of a molecule in one lowlink DFS instead of one graph search per bond. Results are unchanged.
 - `route_packing_number` prunes with a clique-cover bound, so more inputs finish within the budget and report `method: "exact"` instead of `"lower_bound"`.
 

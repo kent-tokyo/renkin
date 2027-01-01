@@ -28,6 +28,11 @@ The server makes no network calls. stdout carries protocol frames only;
 diagnostics go to stderr. See docs/guides/mcp.md.
 ";
 
+// The `mimalloc` feature: see Cargo.toml.
+#[cfg(all(feature = "mimalloc", not(target_arch = "wasm32")))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {

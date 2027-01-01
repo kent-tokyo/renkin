@@ -71,8 +71,8 @@ jobs:
 
   # ── Prebuilt CLI + MCP server binaries ───────────────────────────────────
   # Lets MCP hosts install `renkin-mcp` from a pinned release archive with a
-  # checksum instead of compiling from git. Linux builds are static musl so
-  # one archive runs on any distribution. Asset names match
+  # checksum instead of compiling from git. The Linux musl builds are static
+  # and run on any distribution; the gnu builds need glibc 2.35 or newer. Asset names match
   # [package.metadata.binstall] in Cargo.toml.
   build-binaries:
     name: Binary · ${{ matrix.target }}
@@ -88,6 +88,13 @@ jobs:
             target: x86_64-unknown-linux-musl
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+          # glibc builds: much faster route search than musl (whose allocator
+          # is the bottleneck), without adding a C dependency. Built on the
+          # oldest hosted Ubuntu to keep the required glibc low.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
           - os: macos-latest
             target: aarch64-apple-darwin
           - os: macos-latest

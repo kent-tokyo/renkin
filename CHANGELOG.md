@@ -16,6 +16,7 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Releases also attach glibc Linux builds (`x86_64`/`aarch64-unknown-linux-gnu`, glibc 2.35 or newer). Route search is about 3.5x faster than in the static musl builds, which remain available.
 - Faster ring-bond checks: the ring-context guard and the aromaticity check on precursors find every bridge of a molecule in one lowlink DFS instead of one graph search per bond. Results are unchanged.
 - `route_packing_number` prunes with a clique-cover bound, so more inputs finish within the budget and report `method: "exact"` instead of `"lower_bound"`.
 

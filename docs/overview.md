@@ -11,7 +11,7 @@ that another program has already proposed. These two tasks are called
 **retrosynthetic planning** and **route auditing**.
 
 The [project](https://github.com/kent-tokyo/renkin) is written in Rust and
-distributed under the [MIT license](https://github.com/kent-tokyo/renkin/blob/master/LICENSE).
+distributed under the [MIT license](https://github.com/kent-tokyo/renkin/blob/main/LICENSE).
 Its [interfaces](getting_started/installation.md) include a command-line
 program, a Rust library, Python bindings and a WebAssembly build for browsers.
 

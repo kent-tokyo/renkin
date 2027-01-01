@@ -12,6 +12,7 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Releases attach `renkin-mcp-<version>.mcpb`, an MCP bundle of the release binaries, and list the server in the MCP Registry as `io.github.kent-tokyo/renkin`.
 - Docs: FAQ, `llms.txt`, page descriptions and structured data; the tool comparison is now in the navigation.
+- Docs: an overview page for readers new to retrosynthesis, covering planning, route audits and their limits.
 
 ### Changed
 

@@ -1,6 +1,6 @@
 ---
 title: "Rust Retrosynthesis Library: RENKIN API Reference"
-description: "RENKIN's core Rust API: ChemEnv, SearchConfig, find_routes, RetroRule, and the feature flags for Python bindings and the NN template scorer."
+description: "RENKIN's core Rust API: ChemEnv, SearchConfig, find_routes, RetroRule, and the feature flags for Python and WASM bindings."
 ---
 
 # Rust API
@@ -157,7 +157,6 @@ println!("{}", canon);  // "CC(=O)O"
 | Feature | Description |
 |---------|-------------|
 | `python` | Enable PyO3 Python bindings (for `maturin build`) |
-| `nn-scoring` | ONNX-based template relevance scorer (`--scorer` CLI flag); not available on wasm32 |
 | *(default: wasm32 target)* | WASM bindings via `wasm-bindgen`, gated on `target_arch = "wasm32"` rather than a Cargo feature |
 
 The CLI-only `--downstream-selector` is an opt-in ordering experiment using

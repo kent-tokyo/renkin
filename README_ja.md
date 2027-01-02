@@ -19,10 +19,16 @@ renkin audit-route route.json --stock stock.smi --output human
 
 RENKINは、target SMILESから指定したbuilding blockまでのrouteを**探索**することもできます。
 
-現行リリースは **v1.0.19**。CLI、Rust crate、Python、MCP、ブラウザWASMを提供し、core chemistryにC/C++依存はありません。
+現行リリースは **v1.0.19**。RENKINは**pure Rust**（後述）で、CLI、Rust crate、Python、MCP、ブラウザWASMを提供します。
 標準plannerは24のhand-crafted ruleを持ちます。native buildは402化合物のstockを埋め込み、
 WASMは152化合物のcompiled-in setを使います。stockが重要なrunでは明示的に指定してください
 （[詳細](https://kent-tokyo.github.io/renkin/guides/default-stock/)）。
+
+## pure Rust
+
+RENKINがコンパイルするcrateはすべてRustです。既定のビルドでも、どのプラットフォームでも、任意featureの裏でも、C/C++/アセンブリをビルドする依存はありません。RDKitもBoostもCMakeもCツールチェーンも不要で、`cargo build`だけでビルドできます。CIは全manifestの解決済み依存グラフを毎PRで検査します（`scripts/check_pure_rust.py`）。
+
+この表現が含まないもの：Python版は手元のCPython向けのextension moduleであり、配布バイナリは他のRustプログラムと同様にOSのCライブラリと結びつきます（Linuxの`musl`版は静的リンク、`gnu`版はglibc 2.35以降が必要）。どちらもRENKINがビルドするものではなく、WASMビルドはCと一切結びつきません。`scripts/`配下の開発用スクリプトはPythonで、ビルドには含まれません。ルールと、それによって見送った選択は[Pure Rustガイド（英語）](https://kent-tokyo.github.io/renkin/guides/pure-rust/)にあります。
 
 ## インストール
 

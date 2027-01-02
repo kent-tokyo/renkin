@@ -144,13 +144,13 @@ impl<'a> CoverageSearchContext<'a> {
 }
 
 /// Rejects unsupported option combinations by **flag presence alone** --
-/// `bond_index`, an ONNX `--scorer`, and an active `--ring-context-policy`
-/// each would need their own Stage-2-specific validation (a retrieval index
-/// / scorer vocabulary / ring-context sidecar built against the *coverage*
-/// template set) that does not exist yet in v0. Deliberately takes plain
-/// booleans, not a built [`SearchConfig`]/`RingContextConfig` -- an active
-/// ring-context policy or ONNX scorer is only reachable today by first
-/// *loading* a real sidecar/model file, and this check needs to fire
+/// `bond_index` and an active `--ring-context-policy` each would need their
+/// own Stage-2-specific validation (a retrieval index / ring-context sidecar
+/// built against the *coverage* template set) that does not exist yet in v0.
+/// Deliberately takes plain booleans, not a built
+/// [`SearchConfig`]/`RingContextConfig` -- an active ring-context policy is
+/// only reachable today by first *loading* a real sidecar file, and this
+/// check needs to fire
 /// **before** either of those loads happens (a `--search-mode coverage
 /// --ring-context-policy conservative` call with a bogus/nonexistent
 /// `--ring-context-sidecar` path must still be rejected for the
@@ -162,18 +162,11 @@ impl<'a> CoverageSearchContext<'a> {
 pub fn validate_coverage_mode_flags(
     bond_index: bool,
     ring_context_policy_active: bool,
-    onnx_scorer_active: bool,
 ) -> Result<()> {
     if bond_index {
         bail!(
             "coverage mode does not support --bond-index in v0 -- Stage 2 would need its own, \
              separately validated retrieval index against the coverage template set"
-        );
-    }
-    if onnx_scorer_active {
-        bail!(
-            "coverage mode does not support an ONNX --scorer in v0 -- Stage 2 would need its \
-             own, separately validated scorer vocabulary against the coverage template set"
         );
     }
     if ring_context_policy_active {
@@ -190,7 +183,7 @@ pub fn validate_coverage_mode_flags(
 /// internally by [`run_coverage_mode_with_configs`] against the already-
 /// built [`SearchConfig`] it was given -- catches a caller that skipped
 /// the early, pre-loading flag check above. By the time a `SearchConfig`
-/// exists, an active ring-context policy or ONNX scorer has *already* been
+/// exists, an active ring-context policy has *already* been
 /// loaded, so this can no longer prevent that load -- it exists purely as
 /// a second line of defense, not the primary mechanism (CLI/Python are
 /// expected to call [`validate_coverage_mode_flags`] on their raw
@@ -200,15 +193,7 @@ pub fn validate_coverage_mode_config(config: &SearchConfig) -> Result<()> {
         config.ring_context,
         crate::ring_context::RingContextConfig::Disabled
     );
-    #[cfg(feature = "nn-scoring")]
-    let onnx_scorer_active = config.nn_scorer.is_some();
-    #[cfg(not(feature = "nn-scoring"))]
-    let onnx_scorer_active = false;
-    validate_coverage_mode_flags(
-        config.bond_index,
-        ring_context_policy_active,
-        onnx_scorer_active,
-    )
+    validate_coverage_mode_flags(config.bond_index, ring_context_policy_active)
 }
 
 /// Loads and validates the Stage-2 rule set from `coverage_templates_path`,
@@ -869,7 +854,7 @@ mod tests {
 
     // Requirement: unsupported combinations fail loud. These check
     // `validate_coverage_mode_flags` directly, on plain booleans -- no
-    // real `RingContextConfig::Guarded`/ONNX-scorer value needs to be
+    // real `RingContextConfig::Guarded` value needs to be
     // constructed (deliberately: this is the whole point of the
     // flags-based check existing separately from `validate_coverage_mode_config`,
     // which needs an already-*loaded* config). An earlier version of this
@@ -878,22 +863,17 @@ mod tests {
     // bodies are not used in this module.
     #[test]
     fn validate_flags_rejects_bond_index() {
-        assert!(validate_coverage_mode_flags(true, false, false).is_err());
+        assert!(validate_coverage_mode_flags(true, false).is_err());
     }
 
     #[test]
     fn validate_flags_rejects_ring_context_active() {
-        assert!(validate_coverage_mode_flags(false, true, false).is_err());
-    }
-
-    #[test]
-    fn validate_flags_rejects_onnx_scorer_active() {
-        assert!(validate_coverage_mode_flags(false, false, true).is_err());
+        assert!(validate_coverage_mode_flags(false, true).is_err());
     }
 
     #[test]
     fn validate_flags_accepts_all_inactive() {
-        assert!(validate_coverage_mode_flags(false, false, false).is_ok());
+        assert!(validate_coverage_mode_flags(false, false).is_ok());
     }
 
     #[test]

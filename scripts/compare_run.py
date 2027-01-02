@@ -148,8 +148,6 @@ def validate_search_profile_rows(rows, requested_profile: str | None) -> None:
 
 
 def renkin_config_and_id(args):
-    if args.scorer and (args.template_policy_manifest or args.template_policy_artifact):
-        raise ValueError("--scorer cannot be combined with --template-policy-*")
     building_blocks_path = (
         args.shared_stock_smi if args.comparison_mode == "shared_stock" else args.building_blocks
     )
@@ -179,8 +177,6 @@ def renkin_config_and_id(args):
         retro_generator_manifest=args.retro_generator_manifest,
         retro_generator_artifact=args.retro_generator_artifact,
         retro_generator_slots=args.retro_generator_slots,
-        scorer=args.scorer,
-        scorer_ordering_blend=args.scorer_ordering_blend,
         speed_profile=args.speed_profile,
         search_profile=args.search_profile,
         reranker_model=args.reranker_model,
@@ -262,9 +258,6 @@ def renkin_config_and_id(args):
         if args.retro_generator_manifest
         else ""
     )
-    scorer_suffix = (
-        f"-onnx_ordering-w{args.scorer_ordering_blend:g}" if args.scorer else ""
-    )
     speed_suffix = "-speed" if args.speed_profile else ""
     bond_index_suffix = "-bond-index" if args.bond_index else ""
     search_profile_suffix = f"-sp_{args.search_profile}" if args.search_profile else ""
@@ -280,7 +273,7 @@ def renkin_config_and_id(args):
         f"{recovery_slots_suffix}{recovery_tiers_suffix}"
         f"{recovery_policy_suffix}"
         f"{spectator_bond_suffix}{element_accounting_suffix}{beam_diversity_suffix}"
-        f"{template_policy_suffix}{scorer_suffix}{generator_suffix}{speed_suffix}"
+        f"{template_policy_suffix}{generator_suffix}{speed_suffix}"
         f"{search_profile_suffix}{container_suffix}"
     )
     return config, building_blocks_path, configuration_id
@@ -534,18 +527,6 @@ def main(argv: list[str] | None = None) -> int:
         help="RENKIN-only explicit extra beam capacity for direct-generator proposals.",
     )
     parser.add_argument(
-        "--scorer",
-        default=None,
-        help="RENKIN-only ONNX template scorer used through ordering-only policy mode; "
-        "requires a binary built with nn-scoring.",
-    )
-    parser.add_argument(
-        "--scorer-ordering-blend",
-        type=float,
-        default=1.0,
-        help="RENKIN-only ONNX ordering blend: 1.0=model-only, 0.0=legacy frequency prior.",
-    )
-    parser.add_argument(
         "--speed-profile",
         action="store_true",
         help="RENKIN-only explicit speed arm; enables the bond-center template index.",
@@ -680,10 +661,6 @@ def main(argv: list[str] | None = None) -> int:
             "--retro-generator-manifest and --retro-generator-artifact must both be given "
             "or both omitted"
         )
-    if not 0.0 <= args.scorer_ordering_blend <= 1.0:
-        parser.error("--scorer-ordering-blend must be within [0,1]")
-    if args.scorer_ordering_blend != 1.0 and not args.scorer:
-        parser.error("--scorer-ordering-blend != 1.0 requires --scorer")
     if args.speed_profile and args.search_mode != "standard":
         parser.error("--speed-profile requires --search-mode standard")
     if args.search_profile and args.tool != "renkin":

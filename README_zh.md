@@ -19,9 +19,15 @@ Agent 可通过 [MCP 服务器](https://kent-tokyo.github.io/renkin/guides/mcp/)
 
 RENKIN 也能从 target SMILES **规划**到指定 building block 的路线。
 
-当前版本为 **v1.0.19**。提供 CLI、Rust crate、Python、MCP 和浏览器 WASM；核心化学层没有 C/C++ 依赖。
+当前版本为 **v1.0.19**。RENKIN 是 **pure Rust**（见下文），提供 CLI、Rust crate、Python、MCP 和浏览器 WASM。
 默认 planner 包含 24 条手工规则。native 构建内置 402 个化合物的 stock；WASM 使用内置的
 152 个化合物集合。stock 会影响结论时，请显式指定（[详情](https://kent-tokyo.github.io/renkin/guides/default-stock/)）。
+
+## Pure Rust
+
+RENKIN 编译的每一个 crate 都是 Rust。没有任何依赖会构建 C、C++ 或汇编——默认构建不会，任何平台不会，可选 feature 背后也不会。因此无需 RDKit、Boost、CMake 或 C 工具链，`cargo build` 就是全部构建过程。CI 在每个 PR 上检查所有 manifest 的已解析依赖图（`scripts/check_pure_rust.py`）。
+
+这一说法不包含：Python 包是面向你已有的 CPython 的扩展模块；发布二进制与任何 Rust 程序一样链接操作系统自带的 C 运行时（Linux 的 `musl` 版为静态链接，`gnu` 版需要 glibc 2.35 及以上）。二者都不是 RENKIN 构建的，WASM 构建则完全不链接 C。`scripts/` 下的开发脚本是 Python，不属于任何构建。规则及据此排除的做法见 [Pure Rust 指南（英文）](https://kent-tokyo.github.io/renkin/guides/pure-rust/)。
 
 ## 安装
 

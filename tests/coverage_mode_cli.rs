@@ -324,38 +324,6 @@ fn ring_context_policy_with_coverage_mode_fails_loud() {
     );
 }
 
-// Requirement: an ONNX --scorer fails loud in coverage mode. Only
-// meaningful (the --scorer flag only exists at all) when built with the
-// nn-scoring feature -- CI's default `cargo test --workspace` doesn't
-// enable it, so this runs as part of `cargo test --features nn-scoring`
-// instead. Same "nonexistent path, never loaded" shape as the
-// ring-context test above -- needs no real .onnx fixture.
-#[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-#[test]
-fn onnx_scorer_with_coverage_mode_fails_loud() {
-    let out = run(&[
-        "--target",
-        BUILDING_BLOCK,
-        "--search-mode",
-        "coverage",
-        "--coverage-templates",
-        FIXTURE_TEMPLATES,
-        "--scorer",
-        "/nonexistent/renkin_coverage_mode_test_scorer.onnx",
-    ]);
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("--scorer") || stderr.contains("scorer"),
-        "stderr: {stderr}"
-    );
-    assert!(
-        !stderr.contains("scorer load error"),
-        "must be rejected by the coverage-mode combination check, before ever attempting to \
-         load the (deliberately nonexistent) .onnx file: {stderr}"
-    );
-}
-
 #[test]
 fn stage1_solved_reports_stage2_invoked_false() {
     let v = run_json(&[

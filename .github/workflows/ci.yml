@@ -41,9 +41,31 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install lightgbm scikit-learn rdkit pytest torch datasets rdchiral==1.1.0
+        # torch is no longer installed: the only script that needed it
+        # (train_template_scorer.py, the ONNX scorer's trainer) went with the
+        # `nn-scoring` feature. `datasets` stays -- extract_templates.py and
+        # generate_ring_context_metadata.py still import it.
+      - run: pip install lightgbm scikit-learn rdkit pytest datasets rdchiral==1.1.0
       - run: python3 scripts/train_reranker.py --self-test
       - run: python3 -m unittest discover -s scripts/tests -p "test_*.py"
+
+  # Pure Rust is this project's concept (docs/guides/pure-rust.md): fail if
+  # any manifest's resolved dependency graph gains a crate that compiles C,
+  # C++ or assembly, including behind an optional feature. Reads
+  # `cargo metadata` only -- no build, well under a second.
+  pure-rust:
+    name: Pure Rust dependency check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          for manifest in Cargo.toml tools/chemical-space-eval/Cargo.toml; do
+            echo "== ${manifest}"
+            python3 scripts/check_pure_rust.py --manifest-path "${manifest}"
+          done
 
   version-check:
     name: Version sync

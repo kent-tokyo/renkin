@@ -60,15 +60,11 @@ pub enum ProposalMode {
 }
 
 /// Caller-supplied scorer output for [`ProposalMode::ScorerConditioned`].
-/// Deliberately NOT gated behind the `nn-scoring` feature -- this module
-/// never owns a `TemplateScorer` (see module doc), so it only needs the
-/// *shape* of a scorer's output, not the scorer implementation itself. A
-/// caller with a real `TemplateScorer` (behind `nn-scoring`) converts its
-/// `TemplateScoreOutput` into this shape. Keeping one ungated shape (rather
-/// than the previous `#[cfg(...)]`-duplicated `scores` field) also means
-/// this mode's selection logic and its tests exercise exactly one code
-/// path regardless of which features are compiled in, instead of leaving
-/// whichever branch isn't the default-build's silently untested.
+/// RENKIN ships no template scorer of its own, and this module never owns a
+/// model (see module doc): it only needs the *shape* of a scorer's output,
+/// so a caller running its own scorer converts that model's output into this
+/// shape. Keeping one ungated shape also means this mode's selection logic
+/// and its tests exercise exactly one code path in every build.
 #[derive(Debug, Clone)]
 pub struct ScorerConditionedInput {
     /// (rule_index, raw_logit, rank) per scored file template. `rule_index`

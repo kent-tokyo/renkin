@@ -18,7 +18,6 @@ import compare_manifest
 
 def renkin_recovery_args(**overrides):
     values = {
-        "scorer": None,
         "template_policy_manifest": None,
         "template_policy_artifact": None,
         "comparison_mode": "shared_stock",
@@ -46,7 +45,6 @@ def renkin_recovery_args(**overrides):
         "retro_generator_manifest": None,
         "retro_generator_artifact": None,
         "retro_generator_slots": 0,
-        "scorer_ordering_blend": 1.0,
         "speed_profile": False,
         "search_profile": None,
         "reranker_model": None,

@@ -93,14 +93,6 @@ class RenkinConfig:
     retro_generator_manifest: str | None = None
     retro_generator_artifact: str | None = None
     retro_generator_slots: int = 0
-    # ONNX template policy in ordering-only mode. The binary must be built
-    # with the nn-scoring feature; unlike the legacy scorer path this never
-    # removes candidates.
-    scorer: str | None = None
-    # Blend weight for the ONNX ordering-only policy: 1.0 is model-only,
-    # 0.0 is the legacy frequency prior. Kept in the arm config so paired
-    # runs cannot accidentally reuse an ambiguous configuration id.
-    scorer_ordering_blend: float = 1.0
     speed_profile: bool = False
     # O5 named search budget profile. This is forwarded to the existing CLI;
     # the adapter does not duplicate the profile's budget defaults.
@@ -296,10 +288,6 @@ def run_one_target(
         argv += ["--templates", config.templates_path]
     if config.bond_index:
         argv += ["--bond-index", "--search-diagnostics"]
-    if config.scorer:
-        argv += ["--scorer", config.scorer, "--scorer-ordering-only"]
-        if config.scorer_ordering_blend != 1.0:
-            argv += ["--scorer-ordering-blend", str(config.scorer_ordering_blend)]
     if config.speed_profile:
         argv += ["--speed-profile"]
     if config.search_profile:

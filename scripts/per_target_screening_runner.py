@@ -28,7 +28,7 @@ Usage:
         --corpus data/corpora/screening_500.json --out-dir /tmp/run1 \\
         --binary target/release/renkin-bench --depth 5 --beam-width 100 \\
         --templates data/templates_extracted_5000.smi \\
-        [--scorer data/template_scorer.onnx] [--bond-index] \\
+        [--bond-index] \\
         [--soft-timeout 180] [--hard-timeout 600] \\
         [--only-indices 12,47,324] [--building-blocks data/building_blocks.smi]
 
@@ -120,8 +120,6 @@ def run_one_target(args, repo_dir, index, smiles, canonical, target_hash):
         cmd += ["--templates", args.templates]
     if args.building_blocks:
         cmd += ["--building-blocks", args.building_blocks]
-    if args.scorer:
-        cmd += ["--scorer", args.scorer]
     if args.bond_index:
         cmd += ["--bond-index"]
     if args.plausibility:
@@ -236,10 +234,6 @@ def run_one_target(args, repo_dir, index, smiles, canonical, target_hash):
             "beam_width": args.beam_width,
             "templates": args.templates,
             "building_blocks": args.building_blocks,
-            "scorer": args.scorer,
-            "scorer_mode": "per-node" if args.scorer and args.per_node_label else (
-                "root-only" if args.scorer else "none"
-            ),
             "bond_index": args.bond_index,
             "plausibility": args.plausibility,
             "soft_timeout_s": args.soft_timeout,
@@ -253,7 +247,6 @@ def run_one_target(args, repo_dir, index, smiles, canonical, target_hash):
             "chematic_version": chematic_version(repo_dir),
             "templates_sha256": sha256_file(args.templates),
             "building_blocks_sha256": sha256_file(args.building_blocks),
-            "scorer_sha256": sha256_file(args.scorer),
         },
     }
     return record
@@ -268,11 +261,8 @@ def main():
     ap.add_argument("--beam-width", type=int, default=100)
     ap.add_argument("--templates")
     ap.add_argument("--building-blocks")
-    ap.add_argument("--scorer")
     ap.add_argument("--bond-index", action="store_true")
     ap.add_argument("--plausibility", action="store_true")
-    ap.add_argument("--per-node-label", action="store_true",
-                     help="cosmetic only: label this run's scorer_mode as per-node vs root-only in output")
     ap.add_argument("--soft-timeout", type=float, default=180.0)
     ap.add_argument("--hard-timeout", type=float, default=600.0)
     ap.add_argument("--only-indices", help="comma-separated corpus row indices to (re)run; default = all")

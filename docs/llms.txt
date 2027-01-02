@@ -22,6 +22,7 @@ Install: `pip install renkin`, `cargo add renkin` or `npm install renkin`.
 
 - [FAQ](https://kent-tokyo.github.io/renkin/faq/)
 - [Comparison with AiZynthFinder, ASKCOS and Syntheseus](https://kent-tokyo.github.io/renkin/comparison/open-source-retrosynthesis-tools/)
+- [Pure Rust](https://kent-tokyo.github.io/renkin/guides/pure-rust/): nothing RENKIN compiles builds C, C++ or assembly
 - [Default stock](https://kent-tokyo.github.io/renkin/guides/default-stock/)
 - [Benchmark and its limits](https://kent-tokyo.github.io/renkin/benchmark/)
 

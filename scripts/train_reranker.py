@@ -56,7 +56,7 @@ Pipeline:
 
 Requires (not declared in pyproject.toml -- this is a standalone dev
 script, like the other scripts/*.py in this repo, e.g.
-train_template_scorer.py's torch/datasets/rdchiral): `pip install lightgbm`.
+the training scripts' own heavier stacks): `pip install lightgbm`.
 Missing lightgbm is a hard error for --train/--evaluate (and for baseline
 arm H / the lightgbm-gated smoke in --self-test); every deterministic
 baseline arm (A-G) and the bootstrap/gate machinery need no lightgbm at

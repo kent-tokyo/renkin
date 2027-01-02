@@ -432,9 +432,9 @@ fn comma_separated(value: &str) -> Vec<String> {
 ///     entirely (not ``null``) when no reranker was configured. In coverage
 ///     mode this is the sum across every stage that actually ran.
 ///
-///     Coverage mode does not support ``--bond-index``/an ONNX
-///     ``--scorer``/an active ring-context policy in v0 -- none of these
-///     are exposed as Python parameters today, so this restriction has no
+///     Coverage mode does not support ``--bond-index``/an active
+///     ring-context policy in v0 -- neither is exposed as a Python
+///     parameter today, so this restriction has no
 ///     practical effect from Python yet, but the same shared validation
 ///     the ``renkin`` CLI uses (``renkin::coverage_mode::
 ///     validate_coverage_mode_config``) still runs.

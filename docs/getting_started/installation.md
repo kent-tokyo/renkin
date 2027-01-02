@@ -7,7 +7,8 @@ description: "Install RENKIN via pip, cargo, or npm, or build it from source. Co
 
 ## Python
 
-Install from PyPI — no RDKit or any C/C++ dependency required:
+Install from PyPI — no RDKit or any C/C++ dependency required
+([what "pure Rust" covers](../guides/pure-rust.md)):
 
 ```bash
 pip install renkin

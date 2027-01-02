@@ -50,10 +50,14 @@ The [RENKIN overview](overview.md) explains how planning and route auditing work
 | Plan | Searches with bounded A*/beam exploration, rule/template expansion, and declared building-block stock | [Quick start](getting_started/quickstart.md) |
 | Audit | Checks route topology, structure, stock policy, optional forward replay, and evidence receipts | [Audit other planners](guides/audit-other-planners.md) |
 
-The core has no C/C++ dependency and is available as a Rust crate, CLI,
-Python package, MCP server, and browser WebAssembly module. Local audit inputs
-and private-stock policies stay local unless an operator deliberately exports
-them.
+RENKIN is pure Rust: no dependency it compiles builds C, C++ or assembly, in
+any build or behind any optional feature, so installing it needs no RDKit, no
+Boost and no C toolchain — see the [Pure Rust guide](guides/pure-rust.md) for
+the rule, for where the platform's own C runtime and CPython sit outside it,
+and for the CI check that keeps it true. It is available as a Rust crate,
+CLI, Python package, MCP server, and browser WebAssembly module. Local audit
+inputs and private-stock policies stay local unless an operator deliberately
+exports them.
 
 The default planner currently has 24 hand-crafted rules. Native builds embed a
 402-compound stock; WASM uses a compiled-in 152-compound set. Supply an explicit stock file when this

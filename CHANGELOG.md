@@ -8,8 +8,33 @@ RENKIN adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Breaking:** the optional `nn-scoring` Cargo feature is removed, along
+  with the `--scorer`, `--scorer-ordering-only`, `--scorer-ordering-blend`
+  and `--scorer-top-k` CLI flags, the `renkin-fp` binary,
+  `SearchConfig::nn_scorer`, `renkin::scorer`, and
+  `scripts/train_template_scorer.py`. It was the only part of RENKIN that
+  built native code: its `tract-onnx` dependency pulls in `tract-linalg`,
+  which compiles hand-written assembly through a `cc` build script. Pure
+  Rust is this project's concept, and an optional feature is not an
+  exception to it (see the new [Pure Rust
+  guide](https://kent-tokyo.github.io/renkin/guides/pure-rust/)). Default
+  builds, WASM builds and the Python wheel never enabled the feature, so
+  nothing changes for them. Ordering-only template policies
+  (`--template-policy-manifest`/`--template-policy-artifact`) and the
+  LightGBM candidate reranker (`--reranker-model`, pure Rust) are unaffected
+  and remain the supported way to bring a model.
+- `renkin::coverage_mode::validate_coverage_mode_flags` loses its third
+  parameter (`onnx_scorer_active`) with the feature it guarded.
+
 ### Added
 
+- `scripts/check_pure_rust.py`, run by CI on every pull request: it fails if
+  the resolved dependency graph of any manifest gains a crate that compiles
+  C, C++ or assembly, including behind an optional feature.
+- Docs: a Pure Rust guide stating what the rule covers, where the platform's
+  own C runtime and CPython sit outside it, and how CI enforces it.
 - Releases attach `renkin-mcp-<version>.mcpb`, an MCP bundle of the release binaries, and list the server in the MCP Registry as `io.github.kent-tokyo/renkin`.
 - Docs: FAQ, `llms.txt`, page descriptions and structured data; the tool comparison is now in the navigation.
 - Docs: an overview page for readers new to retrosynthesis, covering planning, route audits and their limits.

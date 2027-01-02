@@ -66,9 +66,9 @@ pub struct ModelManifest {
     /// Optional; set together with `fingerprint_version`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint_name: Option<String>,
-    /// Version of those bits (`chematic::fp::fingerprint_version`) at training
-    /// time. When present, builds with `nn-scoring` refuse to load the manifest
-    /// if the linked chematic produces different bits for `fingerprint_name`.
+    /// Version of those bits at training time. Recorded for provenance; the
+    /// fingerprint crate itself is not linked here, so only the field pairing
+    /// is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint_version: Option<u32>,
 }
@@ -103,29 +103,8 @@ impl ModelManifest {
         self.validate_fingerprint()
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    fn validate_fingerprint(&self) -> Result<()> {
-        let (name, recorded) = match (&self.fingerprint_name, self.fingerprint_version) {
-            (None, None) => return Ok(()),
-            (Some(name), Some(version)) => (name, version),
-            _ => bail!(
-                "model manifest fingerprint_name and fingerprint_version must be set together"
-            ),
-        };
-        match chematic::fp::fingerprint_version(name) {
-            None => bail!(
-                "model manifest fingerprint_name {name:?} is not a versioned chematic fingerprint"
-            ),
-            Some(current) if current != recorded => bail!(
-                "model manifest fingerprint {name} version {recorded:#010x} differs from the linked chematic ({current:#010x}); recompute the training data and retrain"
-            ),
-            Some(_) => Ok(()),
-        }
-    }
-
-    /// Without `nn-scoring` chematic's fingerprint crate is not linked, so
-    /// only the field pairing is checked.
-    #[cfg(not(all(not(target_arch = "wasm32"), feature = "nn-scoring")))]
+    /// chematic's fingerprint crate is not linked, so only the field pairing
+    /// is checked.
     fn validate_fingerprint(&self) -> Result<()> {
         if self.fingerprint_name.is_some() != self.fingerprint_version.is_some() {
             bail!("model manifest fingerprint_name and fingerprint_version must be set together");
@@ -185,19 +164,6 @@ mod tests {
     fn rejects_unpaired_fingerprint_fields() {
         let mut value = manifest(ModelKind::ValueModel);
         value.fingerprint_name = Some("ecfp4".into());
-        assert!(value.validate().is_err());
-    }
-
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    #[test]
-    fn detects_fingerprint_version_mismatch() {
-        let mut value = manifest(ModelKind::ValueModel);
-        value.fingerprint_name = Some("ecfp4".into());
-        value.fingerprint_version = chematic::fp::fingerprint_version("ecfp4");
-        assert!(value.validate().is_ok());
-        value.fingerprint_version = Some(1);
-        assert!(value.validate().is_err());
-        value.fingerprint_name = Some("nope".into());
         assert!(value.validate().is_err());
     }
 

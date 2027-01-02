@@ -2,8 +2,8 @@
 //! `crate::candidate::CandidateReranker` trait against a LightGBM model
 //! frozen offline (Issue #101 Task 35, `data/phase3e_reranker_training/`).
 //!
-//! Native-only (`#[cfg(not(target_arch = "wasm32"))]`, matching
-//! `src/scorer.rs`'s `nn` module): both `LightGbmModel::from_path` and
+//! Native-only (`#[cfg(not(target_arch = "wasm32"))]`): both
+//! `LightGbmModel::from_path` and
 //! `RuntimeReranker::from_paths` load files via `std::fs`, unavailable on
 //! `wasm32-unknown-unknown` (this project's WASM target, see
 //! `.github/workflows/ci.yml`). No WASM surface -- and none is possible
@@ -18,11 +18,11 @@
 //!   - [`LightGbmModel`]: a from-scratch, pure-Rust reader/evaluator for
 //!     LightGBM's plain-text `model.txt` dump format (`booster_type=tree`,
 //!     numerical splits only). Deliberately NOT a binding to the LightGBM
-//!     C++ library or a third-party inference crate: this codebase has no
-//!     C/C++ dependency anywhere (`chematic` is pure Rust; `tract-onnx` was
-//!     chosen over ONNX Runtime's C++ bindings for the same reason, see
-//!     `src/scorer.rs`'s module doc) and every pure-Rust LightGBM-inference
-//!     crate on crates.io as of this writing is unaudited (v0.0.x/v0.1.x,
+//!     C++ library or a third-party inference crate: pure Rust is this
+//!     project's concept, so no dependency may build C, C++ or assembly
+//!     (see `docs/guides/pure-rust.md`), and every pure-Rust
+//!     LightGBM-inference crate on crates.io as of this writing is
+//!     unaudited (v0.0.x/v0.1.x,
 //!     single-maintainer, one pulling in unrelated ONNX/CatBoost deps by
 //!     default) -- a hand-rolled, narrowly-scoped, test-verified reader for
 //!     a well-documented text format is the lower-risk choice here, and

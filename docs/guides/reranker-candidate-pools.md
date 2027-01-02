@@ -63,7 +63,7 @@ search itself would have narrowed the active rule set:
 |---|---|---|
 | `Exhaustive` | nothing — every rule is tried | offline-only, maximum-coverage pool for evaluating a reranker's own selection ability |
 | `BondIndexed { top_k }` | `--bond-index` retrieval | pool that matches bond-index-gated runtime search |
-| `ScorerConditioned { input, top_k }` | an active NN template scorer | pool that matches scorer-gated runtime search, using a caller-supplied `ScorerConditionedInput` |
+| `ScorerConditioned { input, top_k }` | an external template scorer | pool that matches scorer-gated runtime search, using a caller-supplied `ScorerConditionedInput` |
 
 **Different modes produce different candidate *sets*, not just different
 orderings of the same set.** A `ScorerConditioned` or `BondIndexed` pool has
@@ -74,9 +74,8 @@ that hooking the reranker into a scorer-gated runtime search would reproduce
 that improvement offline. That would need a separate `ScorerConditioned`
 evaluation. See `src/candidate.rs`'s module doc for the full reasoning.
 
-`ScorerConditionedInput` (deliberately not gated behind the `nn-scoring`
-feature -- this module never owns a `TemplateScorer`, so it only needs the
-*shape* of a scorer's output) carries `scores` (`(rule_index, raw_logit,
+`ScorerConditionedInput` (RENKIN ships no scorer of its own -- this module
+never owns a model, it only needs the *shape* of a scorer's output) carries `scores` (`(rule_index, raw_logit,
 rank)` per scored file template), `status`, `rules_offset` (hand-crafted
 rules are `[0, rules_offset)` by *position*, never by a rule-name prefix),
 `scorer_identity`, and `scorer_model_sha256`. `propose_one_step` fails
@@ -237,8 +236,7 @@ plus the `rules_content_hash` algorithm change; both `pool_export.rs` and
 ## Training and evaluating a reranker
 
 `scripts/train_reranker.py` is a standalone dev script (not declared in
-`pyproject.toml`, run directly with `python3`), mirroring
-`scripts/train_template_scorer.py`'s convention. It requires `lightgbm`
+`pyproject.toml`, run directly with `python3`). It requires `lightgbm`
 (`pip install lightgbm`), which is not a RENKIN dependency.
 
 ```bash

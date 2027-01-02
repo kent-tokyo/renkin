@@ -325,15 +325,10 @@ pub(crate) fn find_routes_with_control_prepared(
             retro_cache_misses += 1;
             #[cfg(not(target_arch = "wasm32"))]
             let expansion_t0 = config.timing_diagnostics.then(std::time::Instant::now);
-            // Bond-center retrieval: filter ranked_rules to those relevant to this molecule's bonds.
-            // Else, per-node NN ranking (Phase D) — scored fresh against THIS intermediate,
-            // not the root; this whole branch only runs once per unique canonical
-            // `target_smi` (retro_cache dedupes repeat visits), so it's exactly one ONNX
-            // inference call per unique intermediate for the whole search, same as a
-            // dedicated SMILES-keyed cache would give, with no extra cache to maintain.
-            // Falls back to ranked_rules unchanged when neither is configured.
+            // Bond-center retrieval: filter ranked_rules to those relevant to
+            // this molecule's bonds. Falls back to ranked_rules unchanged when
+            // no index is configured.
             let retrieved: Vec<&RetroRule>;
-            let per_node: Vec<&RetroRule>;
             let active_rules: &[&RetroRule] = if let Some(idx) = bond_idx {
                 let retrieval = idx.retrieve_with_diagnostics(&target_mol, 0, rules);
                 crowd_out.bond_index_candidates_before_element_filter +=
@@ -356,9 +351,6 @@ pub(crate) fn find_routes_with_control_prepared(
                         .collect()
                 };
                 &retrieved
-            } else if let Some(v) = nn_rank(config, rules, target_smi) {
-                per_node = v;
-                &per_node
             } else {
                 &ranked_rules
             };
@@ -369,10 +361,10 @@ pub(crate) fn find_routes_with_control_prepared(
             // candidate generation apply the exact same rule-application
             // logic -- this must stay a call, not a re-inlined copy.
             // find_routes' own active-rule selection (above) is *not* a
-            // ProposalMode -- it has its own bond_idx/nn_rank/ranked_rules
-            // fallback chain, including per-node NN re-ranking that
-            // ProposalMode::ScorerConditioned deliberately does not
-            // reproduce (see candidate module doc) -- so these scores are
+            // ProposalMode -- it has its own bond_idx/ranked_rules
+            // fallback chain, which ProposalMode::ScorerConditioned
+            // deliberately does not reproduce (see candidate module doc)
+            // -- so these scores are
             // marked NotApplicable rather than reusing UpstreamScoreStatus's
             // Available variant, which is reserved for candidate-pool
             // generation going through an explicit ProposalMode.
@@ -686,8 +678,8 @@ pub(crate) fn find_routes_with_control_prepared(
         };
 
         // Checkpoint 2/3 (right after the expansion block completes): on a
-        // cache miss this follows template application (`raw_propose`),
-        // NN scoring (`nn_rank`), and -- when a reranker is configured --
+        // cache miss this follows template application (`raw_propose`)
+        // and -- when a reranker is configured --
         // `CandidateReranker::score_pool`, none of which are individually
         // interruptible mid-call (see `SearchTermination::DeadlineExceeded`'s
         // doc for the full list this checkpoint can trail). On a cache hit

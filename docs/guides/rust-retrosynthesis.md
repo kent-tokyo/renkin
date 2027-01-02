@@ -28,7 +28,10 @@ cargo add renkin
 
 - **No RDKit, no Boost, no C/C++ toolchain.** Chemistry parsing/canonicalization
   comes from [`chematic`](https://docs.rs/chematic/), a pure-Rust
-  cheminformatics crate. `cargo build` is the entire build story.
+  cheminformatics crate. `cargo build` is the entire build story, and no
+  dependency compiles native code in any build or behind any optional
+  feature — CI checks that on every pull request ([Pure
+  Rust](pure-rust.md)).
 - **`#![forbid(unsafe_code)]`** on every crate in the workspace — compiler-enforced,
   not just a style guideline.
 - **One codebase, four targets.** The same core search code compiles to a

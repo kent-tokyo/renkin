@@ -113,10 +113,6 @@ pub struct SearchConfig {
     /// templates are left as `None` -- nothing is fabricated. `None` (the
     /// default) reproduces pre-existing search behaviour exactly.
     pub template_metadata: Option<std::collections::HashMap<String, TemplateMetadataEntry>>,
-    /// Phase B: ONNX template relevance scorer (CLI/Python only, not WASM).
-    /// When Some, pre-filters rules to top-K most relevant before SMARTS matching.
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    pub nn_scorer: Option<std::sync::Arc<crate::scorer::nn::TemplateScorer>>,
     /// Ring-context safety guard configuration (Issue #72). `Disabled` (the
     /// default) reproduces pre-existing behaviour exactly -- extracted
     /// templates are applied via the unmodified legacy `apply_retro` path,
@@ -332,8 +328,6 @@ impl Default for SearchConfig {
             retro_generator: None,
             retro_generator_slots: 0,
             template_metadata: None,
-            #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            nn_scorer: None,
             ring_context: crate::ring_context::RingContextConfig::Disabled,
             candidate_trace_cap: None,
             reranker: None,
@@ -393,31 +387,4 @@ impl SearchConfig {
     pub const fn optimality(&self) -> &'static str {
         "none"
     }
-}
-
-/// Per-node NN template ranking (Phase D). `None` when no scorer is configured,
-/// and always `None` on WASM / without the `nn-scoring` feature — callers must
-/// fall back to `ranked_rules`/`bond_idx`, preserving the existing WASM
-/// frequency/bond-index-only retrieval path unchanged.
-#[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-pub(super) fn nn_rank<'a>(
-    config: &SearchConfig,
-    rules: &'a [RetroRule],
-    smiles: &str,
-) -> Option<Vec<&'a RetroRule>> {
-    config.nn_scorer.as_ref().map(|sc| {
-        sc.top_k_indices(smiles, rules.len())
-            .into_iter()
-            .filter_map(|i| rules.get(i))
-            .collect()
-    })
-}
-
-#[cfg(not(all(not(target_arch = "wasm32"), feature = "nn-scoring")))]
-pub(super) fn nn_rank<'a>(
-    _config: &SearchConfig,
-    _rules: &'a [RetroRule],
-    _smiles: &str,
-) -> Option<Vec<&'a RetroRule>> {
-    None
 }

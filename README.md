@@ -23,11 +23,29 @@ Agents can call the same checks through the [MCP server](https://kent-tokyo.gith
 
 RENKIN also **plans** routes from target SMILES to declared building blocks.
 
-Current release: **v1.0.19**. Core chemistry is pure Rust; the project ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
+Current release: **v1.0.19**. RENKIN is **pure Rust** (see below) and ships a CLI, Rust crate, Python package, MCP server, and browser WebAssembly module.
 The default planner has 24 hand-crafted rules. Native builds embed the
 402-compound stock file; WASM uses a compiled-in 152-compound set. Supply stock explicitly when it matters, and
 check which one a run used with `renkin stock default-info` or
 `--search-stats` ([details](docs/guides/default-stock.md)).
+
+## Pure Rust
+
+Every crate RENKIN compiles is Rust. No dependency builds C, C++ or assembly
+— not in the default build, not on any platform, and not behind an optional
+feature — so there is no RDKit, no Boost, no CMake and no C toolchain to
+install, and `cargo build` is the whole build story. CI enforces this on
+every pull request by checking the resolved dependency graph of every
+manifest (`scripts/check_pure_rust.py`).
+
+What that does not claim: the Python wheel is an extension module for the
+CPython you already have, and a release binary links the platform's own C
+runtime like any Rust program (the Linux `musl` builds statically, the `gnu`
+builds against glibc 2.35 or newer). RENKIN builds neither of those; WASM
+builds link no C at all. Development scripts under `scripts/` are Python and
+are part of no build. See the [Pure Rust
+guide](https://kent-tokyo.github.io/renkin/guides/pure-rust/) for the rule
+and what it has ruled out.
 
 ## Install
 

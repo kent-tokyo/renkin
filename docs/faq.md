@@ -13,6 +13,10 @@ plans routes from a target SMILES to a declared stock of building blocks. It
 is available as a CLI, Rust crate, Python package, MCP server and browser
 WebAssembly module.
 
+It is pure Rust: nothing it compiles builds C, C++ or assembly, so installing
+it needs no RDKit, no Boost and no C toolchain. See [Pure
+Rust](guides/pure-rust.md) for what that covers and what it does not.
+
 ## How do I check a route from AiZynthFinder?
 
 ```bash

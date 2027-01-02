@@ -344,11 +344,11 @@ different engine and refuses the argument rather than ignoring it.
 
 ## What this does not do
 
-- There is no training loop in RENKIN. `scripts/train_template_scorer.py`
-  trains the optional *ranking* model (`reranker_model_path`), which
-  reorders candidates and never replaces the candidate set. Training a
-  single-step model is yours to do, in whatever framework you use; RENKIN
-  takes the result.
+- There is no training loop in RENKIN. `scripts/train_reranker.py` trains
+  the optional *ranking* model (`reranker_model_path`), which reorders
+  candidates and never replaces the candidate set. Training a single-step
+  model is yours to do, in whatever framework you use; RENKIN takes the
+  result.
 - `confidence` on a proposal is a ranking signal. It is not a calibrated
   probability and not a yield prediction, and RENKIN does not treat it as
   one.

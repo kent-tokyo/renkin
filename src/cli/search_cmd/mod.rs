@@ -89,9 +89,7 @@ pub(crate) fn run_search_cli(argv: &[String]) -> Result<()> {
     )
 }
 
-// ..Default::default() is needed when nn-scoring feature is enabled (adds nn_scorer field).
-// When the feature is off, all fields are explicit, making the spread redundant — suppress lint.
-#[allow(clippy::needless_update, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn build_config(
     args: &args::SearchArgs,
     bb_price_map: Option<std::collections::HashMap<String, f64>>,
@@ -115,8 +113,6 @@ fn build_config(
         ..
     } = args.clone();
     let models::Models {
-        #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            nn_scorer: nn_scorer_for_search,
         reranker,
         reaction_prior,
         value_estimator,
@@ -161,8 +157,6 @@ fn build_config(
         bb_price_map,
         template_metadata: template_metadata.map(|tm| tm.templates),
         value_estimator,
-        #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-        nn_scorer: nn_scorer_for_search,
         ring_context: ring_context_config,
         candidate_trace_cap: candidate_trace_limit,
         reranker,

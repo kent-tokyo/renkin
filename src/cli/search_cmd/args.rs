@@ -34,12 +34,6 @@ pub(crate) struct SearchArgs {
     pub(crate) stock_add_default: bool,
     pub(crate) objectives_spec: String,
     pub(crate) constraints_path: Option<String>,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    pub(crate) scorer_path: Option<String>,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    pub(crate) scorer_ordering_only: bool,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    pub(crate) scorer_ordering_blend: f64,
     pub(crate) ring_context_policy_arg: Option<String>,
     pub(crate) ring_context_sidecar_path: Option<String>,
     pub(crate) rule_set_path: Option<String>,
@@ -111,12 +105,6 @@ impl Default for SearchArgs {
             stock_add_default: false,
             objectives_spec: "cost:min,success_probability:max,steps:min".to_string(),
             constraints_path: None,
-            #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            scorer_path: None,
-            #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            scorer_ordering_only: false,
-            #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            scorer_ordering_blend: 1.0_f64,
             ring_context_policy_arg: None,
             ring_context_sidecar_path: None,
             rule_set_path: None,
@@ -578,27 +566,6 @@ impl SearchArgs {
                     parsed.constraints_path =
                         Some(required_flag_value(args, &mut i, "--constraints")?.to_owned());
                 }
-                #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-                "--scorer" => {
-                    parsed.scorer_path =
-                        Some(required_flag_value(args, &mut i, "--scorer")?.to_owned());
-                }
-                #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-                "--scorer-ordering-only" => {
-                    parsed.scorer_ordering_only = true;
-                }
-                #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-                "--scorer-ordering-blend" => {
-                    let value = required_flag_value(args, &mut i, "--scorer-ordering-blend")?;
-                    parsed.scorer_ordering_blend = value.parse::<f64>().map_err(|_| {
-                        anyhow::anyhow!("--scorer-ordering-blend must be a number in [0,1]")
-                    })?;
-                    if !parsed.scorer_ordering_blend.is_finite()
-                        || !(0.0..=1.0).contains(&parsed.scorer_ordering_blend)
-                    {
-                        bail!("--scorer-ordering-blend must be a number in [0,1]");
-                    }
-                }
                 other => bail!("unknown option {other:?}"),
             }
             i += 1;
@@ -755,7 +722,7 @@ impl SearchArgs {
              Stage 2 only (cooperative cancellation, not a hard bound); default: unlimited\n  \
              --coverage-beam-width <N>    Optional Stage-2-only beam width override; 0 means \
              unlimited. Stage 1 keeps --beam-width unchanged; default: same as Stage 1\n  \
-             coverage/recovery-with-coverage do not support --bond-index, --scorer, or an active \
+             coverage/recovery-with-coverage do not support --bond-index or an active \
              --ring-context-policy (fails loud before Stage 1 runs)"
             );
         };

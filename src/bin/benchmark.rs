@@ -172,9 +172,9 @@ struct BenchResult {
     stock_lookup_cache_misses: u64,
     stock_lookup_positive_results: u64,
     stock_lookup_negative_results: u64,
-    /// Phase D: retro_cache hits/misses for this target. With `--scorer` set,
-    /// misses == ONNX inference calls (one per unique canonical intermediate;
-    /// see `nn_rank` in search.rs), hits == reuses that needed no inference.
+    /// Phase D: retro_cache hits/misses for this target. A miss is one
+    /// template-application pass over a unique canonical intermediate; a hit
+    /// is a reuse of that pass.
     retro_cache_hits: u64,
     retro_cache_misses: u64,
     /// `--first-route-stats` only (Syntheseus-style first-solution
@@ -315,9 +315,8 @@ struct BenchReport {
     /// None when --practical-max-steps not set. Always ≤ raw_solved_rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     practical_solved_rate: Option<f64>,
-    /// Phase D: sum of per-target retro_cache_hits/misses. With `--scorer` set,
-    /// total_retro_cache_misses is the total ONNX inference call count for the
-    /// whole run; hit_rate = hits / (hits + misses).
+    /// Phase D: sum of per-target retro_cache_hits/misses for the whole run;
+    /// hit_rate = hits / (hits + misses).
     total_retro_cache_hits: u64,
     total_retro_cache_misses: u64,
     /// Process start to immediately before the first planner call: template
@@ -710,9 +709,6 @@ fn cmd_cascade(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-// ..Default::default() is needed when nn-scoring feature is enabled (adds nn_scorer field).
-// When the feature is off, all fields are explicit, making the spread redundant — suppress lint.
-#[allow(clippy::needless_update)]
 fn main() -> Result<()> {
     // Warm-arm measurement (`docs/benchmark/arm-l-warm-worker-protocol.md`):
     // a warm arm must report its one-off initialization separately from the
@@ -759,10 +755,6 @@ fn main() -> Result<()> {
     let mut practical_max_steps: Option<u32> = None;
     let mut quietset_out: Option<String> = None;
     let mut evaluator_id: Option<String> = None;
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    let mut scorer_path: Option<String> = None;
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    let mut scorer_top_k: Option<usize> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -909,20 +901,6 @@ fn main() -> Result<()> {
                 i += 1;
                 evaluator_id = args.get(i).cloned();
             }
-            #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            "--scorer" => {
-                i += 1;
-                if i < args.len() {
-                    scorer_path = Some(args[i].clone());
-                }
-            }
-            #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            "--scorer-top-k" => {
-                i += 1;
-                if i < args.len() {
-                    scorer_top_k = args[i].parse().ok();
-                }
-            }
             _ => {}
         }
         i += 1;
@@ -935,8 +913,7 @@ fn main() -> Result<()> {
              [--beam-width <N>] [--search-mode standard|coverage] [--include-routes] [--limit <N>] \
              [--speed-profile] \
              [--coverage-templates <path>] [--coverage-timeout-secs <N>] \
-             [--building-blocks <path>] [--templates <path>] [--template-metadata <path>] \
-             [--scorer <onnx_path>]"
+             [--building-blocks <path>] [--templates <path>] [--template-metadata <path>]"
         );
     };
 
@@ -1053,20 +1030,6 @@ fn main() -> Result<()> {
             rules.iter().map(|rule| rule.template_id.as_str()).collect();
         renkin::evidence::warn_unknown_templates(metadata, &known_ids);
     }
-    #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-    let nn_scorer: Option<std::sync::Arc<renkin::scorer::nn::TemplateScorer>> =
-        scorer_path.as_deref().map(|p| {
-            // Default: all rules (reranker mode). Pass --scorer-top-k N to filter.
-            let top_k = scorer_top_k.unwrap_or(rules.len());
-            let rules_offset = default_rules().len();
-            renkin::scorer::nn::TemplateScorer::from_path(p, top_k, rules_offset)
-                .map(std::sync::Arc::new)
-                .unwrap_or_else(|e| {
-                    eprintln!("scorer load error: {e}");
-                    std::process::exit(1)
-                })
-        });
-
     let config = SearchConfig {
         max_depth,
         max_routes,
@@ -1078,8 +1041,6 @@ fn main() -> Result<()> {
         beam_diversity_slots,
         timing_diagnostics,
         max_expansions,
-        #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-        nn_scorer,
         ..Default::default()
     };
     let engine = SearchEngine::new(env, rules);

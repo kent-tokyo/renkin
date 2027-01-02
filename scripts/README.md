@@ -14,7 +14,7 @@ CLI, Python package, MCP server, or WASM module for normal use.
 | Freeze a Phase 55 cohort/candidate | `freeze_phase55_cohort.py`, `freeze_phase55_candidate.py` | Immutable manifest and hashes |
 | Run a matched planner arm | `compare_run.py` | Per-target rows, aggregate, and manifest |
 | Verify and compare completed arms | `compare_verify_arm.py`, `compare_paired_report.py` | Complete-row and paired statistics report |
-| Train optional model artifacts | `train_template_scorer.py`, `train_reranker.py` | Offline artifacts; never required by the default planner |
+| Train optional model artifacts | `train_reranker.py` | Offline artifacts; never required by the default planner |
 
 Use `python3 scripts/<name>.py --help` before executing a tool. Benchmark
 commands require a fresh run identifier and must preserve raw rows and

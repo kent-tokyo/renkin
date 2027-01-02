@@ -74,8 +74,8 @@ pub enum SearchTermination {
     /// deadline -- not a hard real-time bound.** Between any two
     /// checkpoints, the search can run an unbounded (though normally
     /// small) amount of synchronous, uninterruptible work depending on
-    /// `SearchConfig`: template application (`raw_propose`), NN template
-    /// scoring (`nn_rank`, `nn-scoring` feature), an active reranker's
+    /// `SearchConfig`: template application (`raw_propose`), an active
+    /// reranker's
     /// `CandidateReranker::score_pool` (an arbitrary trait-object
     /// implementation this crate does not control the runtime of),
     /// dedup/diagnostics bookkeeping (`dedup_counts` and related

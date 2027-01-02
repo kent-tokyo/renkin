@@ -92,6 +92,7 @@ nav:
     - Planning:
       - Python Retrosynthesis: guides/python-retrosynthesis.md
       - Rust Retrosynthesis: guides/rust-retrosynthesis.md
+      - Pure Rust: guides/pure-rust.md
       - Bring Your Own Rules and Model: guides/custom-rules-and-models.md
       - AiZynthFinder Feature Parity: guides/aizynthfinder-parity.md
       - ASKCOS and Syntheseus Feature Parity: guides/askcos-syntheseus-parity.md

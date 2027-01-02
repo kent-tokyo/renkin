@@ -38,8 +38,6 @@ exclude       = [
     "docker/**",
     "artifacts/**",
     ".claude/**",
-    "data/template_scorer*.onnx",
-    "data/template_scorer*.onnx.data",
     # Local benchmark/model assets are reproducible inputs, not crate payload.
     "data/phase_*/**",
     "data/stock_tiers/**",
@@ -77,11 +75,6 @@ name = "renkin-bench"
 path = "src/bin/benchmark.rs"
 
 [[bin]]
-name = "renkin-fp"
-path = "src/bin/fp.rs"
-required-features = ["nn-scoring"]
-
-[[bin]]
 name = "renkin-mcp"
 path = "src/bin/mcp.rs"
 
@@ -102,10 +95,6 @@ name = "renkin-reranker-predict"
 path = "src/bin/reranker_predict.rs"
 
 [[example]]
-name = "measure_rank_recall"
-required-features = ["nn-scoring"]
-
-[[example]]
 name = "canonicalize_smiles"
 
 [lib]
@@ -120,9 +109,6 @@ default = ["depict"]
 # builds; WASM builds use --no-default-features and do not include it.
 depict = ["chematic/depict"]
 python = ["pyo3/extension-module"]
-# nn-scoring: ONNX-based template relevance prediction (CLI/PyO3 only, not WASM)
-# Requires: data/template_scorer.onnx built by scripts/train_template_scorer.py
-nn-scoring = ["dep:tract-onnx", "chematic/fp"]
 # perf-instrumentation: exposes chematic-rxn's own run_reactants-level work
 # counters (chematic_rxn::perf_counters) for the apply-retro-performance-regression
 # gate/benchmark. Off by default, zero cost when disabled (same convention as
@@ -145,9 +131,6 @@ sha2 = "0.11"
 
 # PyO3: Python bindings (optional)
 pyo3 = { version = "0.30", optional = true }
-
-# tract-onnx: Pure Rust ONNX inference (no C/C++ dependency)
-tract-onnx = { version = "0.23", optional = true }
 
 # rayon: not available on wasm32 (no threads). flate2: gzip decompression for
 # `renkin audit-route`'s `.json.gz` input (aizynthcli's batch output format) --

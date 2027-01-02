@@ -73,8 +73,8 @@ pub(crate) fn resolve_mode(args: &mut SearchArgs) -> Result<SearchMode> {
     // Phase 41.18B: coverage mode. `args.search_mode_arg` absent or "standard"
     // is byte-for-byte the pre-existing path below -- this whole block is
     // additive. Resolved and validated here, before any of the env/rules/
-    // scorer/ring-context loading below -- specifically so an unsupported
-    // option combination (--bond-index / --scorer / an active
+    // ring-context loading below -- specifically so an unsupported
+    // option combination (--bond-index / an active
     // --ring-context-policy) is rejected by flag presence alone, before
     // this process attempts to load a real ONNX model or ring-context
     // sidecar file for a combination that's going to be rejected anyway.
@@ -145,14 +145,9 @@ pub(crate) fn resolve_mode(args: &mut SearchArgs) -> Result<SearchMode> {
                 .ring_context_policy_arg
                 .as_deref()
                 .is_some_and(|p| p != "disabled");
-            #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-            let onnx_scorer_active = args.scorer_path.is_some();
-            #[cfg(not(all(not(target_arch = "wasm32"), feature = "nn-scoring")))]
-            let onnx_scorer_active = false;
             renkin::coverage_mode::validate_coverage_mode_flags(
                 args.bond_index,
                 ring_context_policy_active,
-                onnx_scorer_active,
             )?;
         }
         SearchMode::Recovery => {
@@ -193,14 +188,9 @@ pub(crate) fn resolve_mode(args: &mut SearchArgs) -> Result<SearchMode> {
                     .ring_context_policy_arg
                     .as_deref()
                     .is_some_and(|p| p != "disabled");
-                #[cfg(all(not(target_arch = "wasm32"), feature = "nn-scoring"))]
-                let onnx_scorer_active = args.scorer_path.is_some();
-                #[cfg(not(all(not(target_arch = "wasm32"), feature = "nn-scoring")))]
-                let onnx_scorer_active = false;
                 renkin::coverage_mode::validate_coverage_mode_flags(
                     args.bond_index,
                     ring_context_policy_active,
-                    onnx_scorer_active,
                 )?;
             }
         }

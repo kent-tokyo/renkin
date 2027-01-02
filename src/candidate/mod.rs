@@ -13,23 +13,20 @@
 //! important caveat below.
 //!
 //! **`propose_one_step` does NOT always see the same candidate set as
-//! `find_routes`.** When an NN template scorer is configured,
-//! `TemplateScorer::top_k_indices` does not just reorder rules, it *reduces*
-//! the file-template set to the top-K by predicted relevance, and
-//! `find_routes` only ever calls `apply_retro` on that reduced set. So with
-//! a scorer active, `find_routes`'s candidate set is a strict subset of what
-//! `propose_one_step(..., ProposalMode::Exhaustive)` would produce -- not
-//! merely a reordering of the same set. [`ProposalMode`] makes this explicit
-//! instead of leaving it implicit: `Exhaustive` (all rules, offline-only,
-//! maximum coverage for reranker training), `BondIndexed` (mirrors
-//! `--bond-index` retrieval), and `ScorerConditioned` (mirrors an active NN
-//! scorer, using caller-supplied scores so this module never has to own a
-//! `TemplateScorer` itself). Evaluating a reranker on an `Exhaustive` pool
-//! answers "how good is the reranker at selection, given everything to
-//! select from"; it does NOT by itself demonstrate that hooking the
-//! reranker into the current NN-scorer-gated runtime search would reproduce
-//! that improvement -- that requires a separate `ScorerConditioned`
-//! evaluation (see `docs/guides/reranker-candidate-pools.md`).
+//! `find_routes`.** A retrieval step that *reduces* the rule set -- rather
+//! than merely reordering it -- makes `find_routes`'s candidate set a strict
+//! subset of what `propose_one_step(..., ProposalMode::Exhaustive)` would
+//! produce. [`ProposalMode`] makes that explicit instead of leaving it
+//! implicit: `Exhaustive` (all rules, offline-only, maximum coverage for
+//! reranker training), `BondIndexed` (mirrors `--bond-index` retrieval), and
+//! `ScorerConditioned` (mirrors an external template scorer, using
+//! caller-supplied scores so this module never owns a model itself).
+//! Evaluating a reranker on an `Exhaustive` pool answers "how good is the
+//! reranker at selection, given everything to select from"; it does NOT by
+//! itself demonstrate that the same improvement would survive a narrower,
+//! retrieval-gated runtime candidate set -- that requires a separate
+//! `ScorerConditioned` evaluation (see
+//! `docs/guides/reranker-candidate-pools.md`).
 //!
 //! `find_routes` builds its own per-application step costs directly from
 //! [`RawCandidate`] (unmerged, one entry per rule application) and never

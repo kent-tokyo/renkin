@@ -46,6 +46,10 @@ Windows) containing `renkin` and `renkin-mcp`, plus a `.sha256` file per
 archive. Verify the checksum before installing. `cargo binstall renkin`
 uses the same archives.
 
+On Linux, prefer the `linux-gnu` archive (glibc 2.35 or newer): route search
+is about 3.5x faster than in the static `linux-musl` build, which is there for
+Alpine and older distributions.
+
 ### MCP bundle and registry
 
 From the release after v1.0.19, GitHub releases also carry
